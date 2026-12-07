@@ -2454,6 +2454,43 @@ export interface Database {
           eligible: boolean
         }[]
       }
+      can_view_entity_history: {
+        Args: Record<string, never>
+        Returns: boolean
+      }
+      get_entity_compliance: {
+        Args: { p_client_org_id: string }
+        Returns: {
+          mission_id: string
+          name: string
+          framework_id: string
+          framework_name: string
+          status: MissionStatus
+          started_on: string | null
+          closed_at: string | null
+          score: number | null
+          rated_count: number
+          reprise_source_name: string | null
+          reprise_mode: MissionRepriseMode | null
+          reprise_confirmed: number | null
+          reprise_pending: number | null
+          reprise_until: string | null
+        }[]
+      }
+      get_entity_evidence: {
+        Args: { p_client_org_id: string }
+        Returns: {
+          document_id: string
+          file_name: string
+          mission_id: string
+          mission_name: string
+          framework_name: string
+          control_code: string | null
+          valid_until: string | null
+          uploaded_at: string
+          carried: boolean
+        }[]
+      }
       get_reprise_source: {
         Args: { p_mission_id: string }
         Returns: {

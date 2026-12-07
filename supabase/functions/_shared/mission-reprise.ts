@@ -244,3 +244,72 @@ export async function carryEvidence(admin: SupabaseClient, sourceMissionId: stri
   }
   return result
 }
+
+interface QuestionnairePrefill {
+  sourceMissionId: string
+  newMissionId: string
+  instanceId: string
+  templateId: string
+  questions: Array<{ code: string; [k: string]: unknown }>
+  respondedBy: string
+}
+
+/**
+ * Questionnaire d'une mission reprise (L4) : les réponses de la mission source au MÊME
+ * questionnaire (même modèle, donc mêmes codes de question) sont pré-remplies, marquées
+ * is_prefilled pour que l'entité les confirme ou les corrige. Une réponse « fichier »
+ * est rattachée à la copie de la preuve reprise (carried_from_document_id), sinon omise ;
+ * l'organigramme n'est pas repris. Les questions déjà pré-remplies (contexte client) sont
+ * conservées. Non bloquant. Retourne le nombre de réponses pré-remplies.
+ */
+export async function prefillFromSourceQuestionnaire(admin: SupabaseClient, p: QuestionnairePrefill): Promise<number> {
+  const { data: inst, error: iErr } = await admin
+    .from('questionnaire_instances').select('id')
+    .eq('mission_id', p.sourceMissionId).eq('template_id', p.templateId).maybeSingle()
+  if (iErr) { console.error('[mission-reprise] source questionnaire:', iErr.message); return 0 }
+  if (!inst) return 0
+
+  const [{ data: prev, error: rErr }, { data: already }] = await Promise.all([
+    admin.from('questionnaire_responses').select('question_code, response, skip_reason').eq('instance_id', inst.id),
+    admin.from('questionnaire_responses').select('question_code').eq('instance_id', p.instanceId),
+  ])
+  if (rErr) { console.error('[mission-reprise] source responses:', rErr.message); return 0 }
+  const taken = new Set(((already ?? []) as Array<{ question_code: string }>).map((r) => r.question_code))
+  const typeOf = new Map(p.questions.map((q) => [q.code, String(q.question_type ?? '')]))
+
+  type Prev = { question_code: string; response: { value?: unknown } | null; skip_reason: string | null }
+  const rows = ((prev ?? []) as Prev[]).filter((r) => typeOf.has(r.question_code) && !taken.has(r.question_code)
+    && typeOf.get(r.question_code) !== 'organigramme' && (r.response !== null || r.skip_reason !== null))
+
+  // Réponses « fichier » : document d'origine -> copie reprise dans la nouvelle mission.
+  const fileDocIds = rows.flatMap((r) => {
+    const v = r.response?.value as { document_id?: unknown } | undefined
+    return typeOf.get(r.question_code) === 'file' && typeof v?.document_id === 'string' ? [v.document_id] : []
+  })
+  const copyOf = new Map<string, { id: string; file_name: string; file_path: string }>()
+  if (fileDocIds.length > 0) {
+    const { data: copies } = await admin.from('documents').select('id, file_name, file_path, carried_from_document_id')
+      .eq('mission_id', p.newMissionId).in('carried_from_document_id', fileDocIds)
+    for (const c of (copies ?? []) as Array<{ id: string; file_name: string; file_path: string; carried_from_document_id: string }>) {
+      copyOf.set(c.carried_from_document_id, c)
+    }
+  }
+
+  const inserts = rows.flatMap((r) => {
+    let response = r.response
+    if (typeOf.get(r.question_code) === 'file' && response) {
+      const v = response.value as { document_id?: string } | undefined
+      const copy = v?.document_id ? copyOf.get(v.document_id) : undefined
+      if (!copy) return []
+      response = { value: { document_id: copy.id, file_name: copy.file_name, file_path: copy.file_path } }
+    }
+    return [{
+      instance_id: p.instanceId, question_code: r.question_code, response, skip_reason: r.skip_reason,
+      responded_by: p.respondedBy, is_prefilled: true,
+    }]
+  })
+  if (inserts.length === 0) return 0
+  const { error } = await admin.from('questionnaire_responses').insert(inserts)
+  if (error) { console.error('[mission-reprise] prefill insert:', error.message); return 0 }
+  return inserts.length
+}
