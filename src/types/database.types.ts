@@ -2425,6 +2425,15 @@ export interface Database {
     }
     Views: Record<string, never>
     Functions: {
+      get_control_mappings_among: {
+        Args: { p_control_ids: string[] }
+        Returns: {
+          source_control_id: string
+          target_control_id: string
+          relationship: string
+          notes: string | null
+        }[]
+      }
       get_subsidiary_ids: {
         Args: { parent_id: string }
         Returns: string[]
