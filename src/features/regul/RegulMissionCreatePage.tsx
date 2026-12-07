@@ -6,6 +6,8 @@ import { useMembers } from '../members/useMembers'
 import { useSubsidiaries } from '../group-module/useSubsidiaries'
 import { EntityFormModal } from '../group-module/EntityFormModal'
 import { useCreateMission } from '../missions/useCreateMission'
+import { useMissionReprise } from '../missions/reprise/useMissionReprise'
+import { RepriseChoicePanel } from '../missions/reprise/RepriseChoicePanel'
 import { WorkflowTemplatePicker } from '../missions/WorkflowTemplatePicker'
 import { useReviewLabels } from '../organization-settings/useReviewLabels'
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner'
@@ -33,6 +35,7 @@ export function RegulMissionCreatePage(): JSX.Element {
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
   const [workflowTemplateId, setWorkflowTemplateId] = useState('')
+  const reprise = useMissionReprise(assujettiId, frameworkId)
 
   const fw = useMemo(() => frameworks.find((f) => f.id === frameworkId) ?? null, [frameworks, frameworkId])
   const assujetti = useMemo(() => subsidiaries.find((s) => s.id === assujettiId) ?? null, [subsidiaries, assujettiId])
@@ -62,6 +65,7 @@ export function RegulMissionCreatePage(): JSX.Element {
       member_ids: [...new Set([leadId, associateId])],
       kind: 'audit',
       workflow_template_id: workflowTemplateId || undefined,
+      ...reprise.payload,
     })
     if (res.ok) { toast.success('Mission de contrôle créée'); navigate('/controles') }
     else toast.error(res.error ?? 'Création impossible')
@@ -94,6 +98,7 @@ export function RegulMissionCreatePage(): JSX.Element {
             {frameworks.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
           </select>
         </div>
+        <RepriseChoicePanel reprise={reprise} />
         <div>
           <label className="block text-[12px] font-medium text-gray-600 mb-1">Nom de la mission</label>
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder={autoName || 'Nom automatique'} className={field} />

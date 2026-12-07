@@ -51,7 +51,7 @@ export function ReviewPreviousPanel({ previous, assessmentId, initialDelta, hasC
     <section className="rounded-xl border border-forest-200 bg-forest-50/40 p-4">
       <div className="mb-2 flex items-center gap-2">
         <History size={16} className="text-forest-700" />
-        <h3 className="text-sm font-bold text-gray-900">Revue précédente</h3>
+        <h3 className="text-sm font-bold text-gray-900">Évaluation précédente</h3>
         <span className="text-[11px] text-gray-500">{previous.missionName}{previous.closedAt ? ` · ${fmt(previous.closedAt)}` : ''}</span>
       </div>
       <div className="text-[12.5px] text-gray-700">
@@ -78,6 +78,7 @@ export function ReviewPreviousPanel({ previous, assessmentId, initialDelta, hasC
             Modifié
           </button>
           {delta === 'unchanged' && <span className="text-[11px] text-gray-500">Cotation et constats repris, à confirmer avant soumission.</span>}
+          {delta === null && <span className="text-[11px] text-gray-500">Rien n&apos;est repris tant que vous n&apos;avez pas tranché.</span>}
         </div>
       )}
     </section>

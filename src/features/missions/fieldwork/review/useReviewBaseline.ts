@@ -18,8 +18,8 @@ interface Result {
 }
 
 /**
- * Revue périodique (n°18 Lot 3b) : si la mission courante est la revue d'une
- * précédente (missions.review_of_mission_id), récupère l'évaluation N-1 du même
+ * Revue périodique (n°18 Lot 3b) et reprise complète (L1) : si la mission courante
+ * reprend une précédente (missions.review_of_mission_id, reprise_mode full), récupère l'évaluation N-1 du même
  * contrôle (cotation + constats) pour l'afficher avant de coter. Lecture bornée
  * par les RLS existantes des control_assessments. Hors revue -> isReview=false.
  */
@@ -35,9 +35,11 @@ export function useReviewBaseline(missionId: string | null, controlId: string | 
 
     const load = async (): Promise<void> => {
       const { data: mission, error: mErr } = await supabase
-        .from('missions').select('review_of_mission_id').eq('id', missionId).abortSignal(ac.signal).maybeSingle()
+        .from('missions').select('review_of_mission_id, reprise_mode').eq('id', missionId).abortSignal(ac.signal).maybeSingle()
       if (ac.signal.aborted) return
-      const sourceId = (mission as { review_of_mission_id?: string | null } | null)?.review_of_mission_id ?? null
+      const m = mission as { review_of_mission_id?: string | null; reprise_mode?: string | null } | null
+      // Reprise « preuves seulement » (L1) : aucune cotation N-1 proposée.
+      const sourceId = m?.reprise_mode === 'evidence' ? null : (m?.review_of_mission_id ?? null)
       if (mErr || !sourceId) { setIsReview(false); setPrevious(null); setLoading(false); return }
       setIsReview(true)
 

@@ -5,7 +5,7 @@ import { SplitForm } from '../../components/ui/SplitForm'
 import { SplitFormSection } from '../../components/ui/SplitFormSection'
 import { FormField } from '../../components/ui/FormField'
 import { ErrorAlert } from '../../components/ui/ErrorAlert'
-import { PAYS_OPTIONS } from '../../lib/constants'
+import { PAYS_OPTIONS, REPRISE_MAX_AGE_OPTIONS } from '../../lib/constants'
 import { SectorSelect } from '../../components/ui/SectorSelect'
 import { getOrgTypeLabel } from '../../lib/organization-utils'
 
@@ -29,6 +29,7 @@ export function OrganizationForm({ organization, onSubmit, submitting, error }: 
   const [registrationNumber, setRegistrationNumber] = useState(organization.registration_number ?? '')
   const [sector, setSector] = useState(organization.sector ?? '')
   const [description, setDescription] = useState(organization.description ?? '')
+  const [repriseMaxAge, setRepriseMaxAge] = useState(organization.reprise_max_age_months ?? 12)
   const [success, setSuccess] = useState(false)
 
   const handleSubmit = async (e: FormEvent) => {
@@ -42,6 +43,7 @@ export function OrganizationForm({ organization, onSubmit, submitting, error }: 
       phone: phone || null, address: address || null, city: city || null,
       country: country || null, registration_number: registrationNumber || null,
       sector: sector || null, description: description || null,
+      reprise_max_age_months: repriseMaxAge,
     })
     if (ok) setSuccess(true)
   }
@@ -105,6 +107,16 @@ export function OrganizationForm({ organization, onSubmit, submitting, error }: 
               <SectorSelect id="org-sector" value={sector} onChange={setSector} disabled={submitting} className={selectClass} />
             </div>
             <FormField id="org-desc" label="Description" value={description} onChange={setDescription} multiline disabled={submitting} placeholder="Pr&eacute;sentation de l&apos;organisation..." />
+          </div>
+        </SplitFormSection>
+
+        <SplitFormSection title="Missions" description="Reprise du travail d'une mission précédente sur la même entité et le même référentiel">
+          <div>
+            <label htmlFor="org-reprise-age" className="block text-[13px] font-medium text-gray-700">Ancienneté maximale d&apos;une mission reprise</label>
+            <select id="org-reprise-age" value={repriseMaxAge} onChange={(e) => setRepriseMaxAge(Number(e.target.value))} disabled={submitting} className={`mt-1 ${selectClass}`}>
+              {REPRISE_MAX_AGE_OPTIONS.map((o) => (<option key={o.value} value={o.value}>{o.label}</option>))}
+            </select>
+            <p className="mt-1 text-[11px] text-gray-400">Au-delà, la mission précédente reste visible mais n&apos;est plus proposée à la reprise.</p>
           </div>
         </SplitFormSection>
       </SplitForm>

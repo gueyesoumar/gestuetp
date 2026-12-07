@@ -3,6 +3,7 @@ import { Badge } from '../../components/ui/Badge'
 import { SensitivityBadge } from '../../components/ui/SensitivityBadge'
 import { ErrorAlert } from '../../components/ui/ErrorAlert'
 import type { Document } from '../../types/database.types'
+import { CarriedBadge } from './reprise/CarriedBadge'
 
 interface DocumentUploadSectionProps {
   documents: Document[]
@@ -86,7 +87,7 @@ export function DocumentUploadSection({ documents, uploading, uploadError, onUpl
             {documents.map((doc) => (
               <div key={doc.id} className="flex items-center justify-between px-5 py-3">
                 <div>
-                  <p className="text-sm font-medium text-gray-900">{doc.file_name}</p>
+                  <p className="flex items-center gap-2 text-sm font-medium text-gray-900">{doc.file_name}<CarriedBadge carriedFrom={doc.carried_from_document_id} /></p>
                   {doc.description && (
                     <p className="text-xs text-gray-500">{doc.description}</p>
                   )}

@@ -10,6 +10,7 @@ import { MissionTeamStep } from '../features/missions/steps/MissionTeamStep'
 import { MissionCalendarStep } from '../features/missions/steps/MissionCalendarStep'
 import { MissionConfirmStep } from '../features/missions/steps/MissionConfirmStep'
 import { QuickClientModal } from '../features/missions/QuickClientModal'
+import { RepriseChoicePanel } from '../features/missions/reprise/RepriseChoicePanel'
 import { FormWizard, type WizardStep } from '../components/ui/FormWizard'
 import { LoadingSpinner } from '../components/ui/LoadingSpinner'
 import { useToast } from '../hooks/useToast'
@@ -105,6 +106,8 @@ export function MissionCreatePage() {
       return f.scopeControlIds.size > 0 && f.missionName.trim().length > 0
     },
     content: (
+      <div className="space-y-5">
+      <RepriseChoicePanel reprise={f.reprise} />
       <MissionScopeStep
         framework={f.selectedFramework}
         domains={f.domains}
@@ -116,6 +119,7 @@ export function MissionCreatePage() {
         onToggleDomain={f.toggleDomain}
         error={scopeTouched ? scopeError : null}
       />
+      </div>
     ),
   })
 

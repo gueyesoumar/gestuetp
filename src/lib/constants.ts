@@ -804,3 +804,18 @@ export const POLICY_EVIDENCE_WEIGHT: Record<PolicyEvidenceStrength, number> = { 
 
 // Poids du facteur de maturité de gouvernance (Policy) dans le coefficient conservateur.
 export const POLICY_MATURITY_WEIGHT = 0.15
+
+// Reprise d'une mission précédente (L1, migration 00375). Clés = missions.reprise_mode + 'none'.
+export const REPRISE_OPTIONS: ReadonlyArray<{ key: 'full' | 'evidence' | 'none'; label: string; hint: string }> = [
+  { key: 'full', label: 'Cotations et preuves', hint: 'Recommandé. Cotations et constats proposés contrôle par contrôle, à confirmer ; preuves reprises dans la nouvelle mission.' },
+  { key: 'evidence', label: 'Preuves seulement', hint: 'Les preuves sont reprises, toutes les cotations sont à établir.' },
+  { key: 'none', label: 'Partir de zéro', hint: 'Aucune reprise : collecte complète auprès de l’entité.' },
+]
+// Ancienneté maximale d'une mission reprise (organizations.reprise_max_age_months, 1 à 36).
+export const REPRISE_MAX_AGE_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [
+  { value: 6, label: '6 mois' },
+  { value: 12, label: '12 mois (défaut)' },
+  { value: 18, label: '18 mois' },
+  { value: 24, label: '24 mois' },
+  { value: 36, label: '36 mois' },
+]
