@@ -358,7 +358,7 @@ Deno.serve(async (req) => {
 
     // Reprise (L1) : lien vers la mission source + copie des preuves. Non bloquant :
     // la mission existe, un échec de copie est signalé dans la réponse.
-    let carried: { copied: number; failed: number; truncated: boolean } | null = null
+    let carried: Awaited<ReturnType<typeof carryEvidence>> | null = null
     if (repriseSourceId && repriseMode) {
       const { error: linkErr } = await supabaseAdmin
         .from('missions')
@@ -366,11 +366,11 @@ Deno.serve(async (req) => {
         .eq('id', newMissionId)
       if (linkErr) console.error('create-mission reprise link:', linkErr.message)
       else {
-        carried = await carryEvidence(supabaseAdmin, repriseSourceId, newMissionId as string)
+        carried = await carryEvidence(supabaseAdmin, repriseSourceId, newMissionId as string, callerProfile.id)
         await logActivity(supabaseAdmin, {
           organizationId: callerProfile.organization_id, actorUserId: callerProfile.id,
           action: 'mission.reprise', targetType: 'mission', targetId: newMissionId, targetLabel: name,
-          summary: `Reprise de la mission ${repriseSourceId} (${repriseMode === 'full' ? 'cotations et preuves' : 'preuves'}) : ${carried.copied} preuve(s) reprise(s)`,
+          summary: `Reprise de la mission ${repriseSourceId} (${repriseMode === 'full' ? 'cotations et preuves' : 'preuves'}) : ${carried.copied} preuve(s) reprise(s), ${carried.expired} expirée(s), ${carried.requested} redemandée(s)`,
           metadata: { source_mission_id: repriseSourceId, mode: repriseMode, ...carried },
         })
       }

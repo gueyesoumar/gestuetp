@@ -1079,6 +1079,8 @@ export interface Document {
   evidence_item_id: string | null
   /** Preuve reprise d'une mission précédente : document d'origine (L1, migration 00375). */
   carried_from_document_id?: string | null
+  /** Fin de validité de la preuve, NULL = sans échéance (L3, migration 00377). */
+  valid_until?: string | null
   uploaded_by: string
   file_name: string
   file_path: string
@@ -2447,6 +2449,7 @@ export interface Database {
           lead_auditor_name: string | null
           rated_count: number
           evidence_count: number
+          expired_count: number
           linked_count: number
           eligible: boolean
         }[]

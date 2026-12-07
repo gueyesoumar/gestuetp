@@ -1,4 +1,5 @@
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2'
+import { createEvidenceRequests } from './evidence-requests.ts'
 
 /**
  * Reprise d'une mission précédente (L1 même référentiel, L2 via correspondances ;
@@ -60,6 +61,7 @@ interface SourceDoc {
   ai_secret_count: number | null
   ai_exposure_at: string | null
   ai_detected_categories: unknown
+  valid_until: string | null
   assessment: { control_id: string } | null
 }
 
@@ -75,7 +77,7 @@ const MAX_CARRIED = 500
 const BATCH = 8
 const isCadrage = (d: string | null): boolean => (d ?? '').startsWith('[CADRAGE:')
 
-export interface CarryResult { copied: number; failed: number; truncated: boolean }
+export interface CarryResult { copied: number; failed: number; truncated: boolean; expired: number; requested: number }
 
 async function frameworkControlIds(admin: SupabaseClient, frameworkId: string): Promise<Set<string>> {
   const { data, error } = await admin.from('controls').select('id, domains!inner(framework_id)').eq('domains.framework_id', frameworkId)
@@ -140,12 +142,29 @@ async function crosswalkJobs(admin: SupabaseClient, docs: SourceDoc[], targets: 
 }
 
 /**
+ * Preuves expirées (L3) qui répondaient à une preuve canonique : demande de mise à jour
+ * dans la nouvelle mission, sur les lignes catalogue de contrôles retenus. Même référentiel
+ * uniquement (une preuve canonique est propre à son référentiel). Retourne le nombre créé.
+ */
+async function requestExpired(admin: SupabaseClient, expired: SourceDoc[], valid: SourceDoc[], newMissionId: string, excluded: Set<string>, requestedBy: string): Promise<number> {
+  // Une preuve canonique encore couverte par un document valide n'est pas redemandée.
+  const stillValid = new Set(valid.map((d) => d.evidence_item_id).filter((x): x is string => !!x))
+  const itemIds = [...new Set(expired.map((d) => d.evidence_item_id).filter((x): x is string => !!x && !stillValid.has(x)))]
+  if (itemIds.length === 0) return 0
+  const { data, error } = await admin.from('evidence_catalog').select('id, control_id').in('evidence_item_id', itemIds)
+  if (error) { console.error('[mission-reprise] expired catalog:', error.message); return 0 }
+  const ids = ((data ?? []) as Array<{ id: string; control_id: string }>).filter((r) => !excluded.has(r.control_id)).map((r) => r.id)
+  return (await createEvidenceRequests(admin, newMissionId, ids, requestedBy)) ?? 0
+}
+
+/**
  * Copie les preuves de la mission source dans la nouvelle mission : fichier copié sous
  * missions/<nouvelle mission>/ (stockage cloisonné par mission, cf. 00169), puis ligne
- * documents avec carried_from_document_id. Non bloquant : un échec est compté, pas levé.
+ * documents avec carried_from_document_id et la même validité. Les preuves expirées ne
+ * sont pas reprises (L3). Non bloquant : un échec est compté, pas levé.
  */
-export async function carryEvidence(admin: SupabaseClient, sourceMissionId: string, newMissionId: string): Promise<CarryResult> {
-  const result: CarryResult = { copied: 0, failed: 0, truncated: false }
+export async function carryEvidence(admin: SupabaseClient, sourceMissionId: string, newMissionId: string, requestedBy: string): Promise<CarryResult> {
+  const result: CarryResult = { copied: 0, failed: 0, truncated: false, expired: 0, requested: 0 }
 
   const { data: pair, error: pairErr } = await admin.from('missions').select('id, framework_id').in('id', [sourceMissionId, newMissionId])
   if (pairErr) { console.error('[mission-reprise] missions:', pairErr.message); return result }
@@ -159,7 +178,7 @@ export async function carryEvidence(admin: SupabaseClient, sourceMissionId: stri
 
   const { data, error } = await admin
     .from('documents')
-    .select('id, file_name, file_path, file_size, mime_type, description, control_id, evidence_item_id, uploaded_by, ai_sensitivity, ai_pii_count, ai_financial_count, ai_secret_count, ai_exposure_at, ai_detected_categories, assessment:control_assessments(control_id)')
+    .select('id, file_name, file_path, file_size, mime_type, description, control_id, evidence_item_id, uploaded_by, ai_sensitivity, ai_pii_count, ai_financial_count, ai_secret_count, ai_exposure_at, ai_detected_categories, valid_until, assessment:control_assessments(control_id)')
     .eq('mission_id', sourceMissionId)
     .or('assessment_id.not.is.null,control_id.not.is.null,evidence_item_id.not.is.null,description.like.[CADRAGE:*')
     .order('created_at', { ascending: true })
@@ -167,7 +186,12 @@ export async function carryEvidence(admin: SupabaseClient, sourceMissionId: stri
   if (error) { console.error('[mission-reprise] documents:', error.message); return result }
 
   const prefix = `missions/${sourceMissionId}/`
-  const docs = ((data ?? []) as unknown as SourceDoc[]).filter((d) => d.file_path.startsWith(prefix))
+  const today = new Date().toISOString().slice(0, 10)
+  const all = ((data ?? []) as unknown as SourceDoc[]).filter((d) => d.file_path.startsWith(prefix))
+  const expired = all.filter((d) => d.valid_until !== null && d.valid_until < today)
+  const docs = all.filter((d) => !(d.valid_until !== null && d.valid_until < today))
+  result.expired = expired.length
+  if (sourceFw === targetFw) result.requested = await requestExpired(admin, expired, docs, newMissionId, excluded, requestedBy)
 
   let jobs: CarryJob[]
   if (sourceFw === targetFw) {
@@ -177,7 +201,7 @@ export async function carryEvidence(admin: SupabaseClient, sourceMissionId: stri
     for (const id of excluded) targets.delete(id)
     jobs = await crosswalkJobs(admin, docs, targets)
   }
-  result.truncated = docs.length > MAX_CARRIED || jobs.length > MAX_CARRIED
+  result.truncated = all.length > MAX_CARRIED || jobs.length > MAX_CARRIED
   jobs = jobs.slice(0, MAX_CARRIED)
 
   const stamp = Date.now()
@@ -203,6 +227,7 @@ export async function carryEvidence(admin: SupabaseClient, sourceMissionId: stri
       ai_secret_count: d.ai_secret_count,
       ai_exposure_at: d.ai_exposure_at,
       ai_detected_categories: d.ai_detected_categories,
+      valid_until: d.valid_until,
       carried_from_document_id: d.id,
     })
     if (insErr) {

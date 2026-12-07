@@ -127,7 +127,7 @@ Deno.serve(async (req) => {
     const { error: linkErr } = await admin.from('missions').update({ review_of_mission_id: src.id, reprise_mode: 'full' }).eq('id', newMissionId)
     if (linkErr) console.error('[launch-review] link:', linkErr.message)
     // Reprise complète (L1) : les preuves de la revue précédente suivent dans la nouvelle.
-    const carried = linkErr ? null : await carryEvidence(admin, src.id, newMissionId as string)
+    const carried = linkErr ? null : await carryEvidence(admin, src.id, newMissionId as string, caller.id)
 
     // 8.bis Acteurs : les interlocuteurs SI sont stockés par mission (client_contacts).
     //       On les recopie depuis la source pour pré-remplir la revue (non bloquant).

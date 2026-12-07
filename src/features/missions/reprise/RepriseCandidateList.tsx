@@ -7,7 +7,7 @@ const plural = (n: number, word: string): string => `${n} ${word}${n > 1 ? 's' :
 function Pill({ c, selected }: { c: RepriseCandidate; selected: boolean }): JSX.Element {
   if (!c.eligible) return <span className="rounded-full bg-gray-100 px-2.5 py-0.5 text-[11px] font-medium text-gray-500">Hors délai</span>
   const text = c.same_framework
-    ? `${plural(c.rated_count, 'cotation')} · ${plural(c.evidence_count, 'preuve')}`
+    ? `${plural(c.rated_count, 'cotation')} · ${plural(c.evidence_count, 'preuve')}${c.expired_count > 0 ? ` dont ${c.expired_count} expirée${c.expired_count > 1 ? 's' : ''}` : ''}`
     : `${plural(c.linked_count, 'exigence')} reliée${c.linked_count > 1 ? 's' : ''}`
   return <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${selected ? 'bg-forest-50 text-forest-900' : 'bg-gray-100 text-gray-600'}`}>{text}</span>
 }

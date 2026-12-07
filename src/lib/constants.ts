@@ -807,8 +807,8 @@ export const POLICY_MATURITY_WEIGHT = 0.15
 
 // Reprise d'une mission précédente (L1, migration 00375). Clés = missions.reprise_mode + 'none'.
 export const REPRISE_OPTIONS: ReadonlyArray<{ key: 'full' | 'evidence' | 'none'; label: string; hint: string }> = [
-  { key: 'full', label: 'Cotations et preuves', hint: 'Recommandé. Cotations et constats proposés contrôle par contrôle, à confirmer ; preuves reprises dans la nouvelle mission.' },
-  { key: 'evidence', label: 'Preuves seulement', hint: 'Les preuves sont reprises, toutes les cotations sont à établir.' },
+  { key: 'full', label: 'Cotations et preuves', hint: 'Recommandé. Cotations et constats proposés contrôle par contrôle, à confirmer ; preuves encore valides reprises, preuves expirées redemandées.' },
+  { key: 'evidence', label: 'Preuves seulement', hint: 'Preuves encore valides reprises, preuves expirées redemandées ; toutes les cotations sont à établir.' },
   { key: 'none', label: 'Partir de zéro', hint: 'Aucune reprise : collecte complète auprès de l’entité.' },
 ]
 // Ancienneté maximale d'une mission reprise (organizations.reprise_max_age_months, 1 à 36).
@@ -819,3 +819,6 @@ export const REPRISE_MAX_AGE_OPTIONS: ReadonlyArray<{ value: number; label: stri
   { value: 24, label: '24 mois' },
   { value: 36, label: '36 mois' },
 ]
+
+// Validité des preuves (L3, documents.valid_until) : alerte « expire bientôt » en deçà de ce délai.
+export const EVIDENCE_EXPIRY_WARNING_DAYS = 60
