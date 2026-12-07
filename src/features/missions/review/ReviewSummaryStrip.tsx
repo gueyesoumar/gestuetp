@@ -11,22 +11,23 @@ interface Summary {
 
 /** Bandeau de revue (n°18 Lot 3c) : sur une mission de revue, rappelle la mission
  *  source et le décompte des contrôles tranchés (inchangés / modifiés / à trancher).
- *  Rend null hors mission de revue. Lecture bornée par les RLS existantes. */
+ *  Rend null hors reprise avec cotations (L1/L2). */
 export function ReviewSummaryStrip({ missionId }: { missionId: string }): JSX.Element | null {
   const [summary, setSummary] = useState<Summary | null>(null)
 
   useEffect(() => {
     const ac = new AbortController()
     const load = async (): Promise<void> => {
-      const { data: m } = await supabase
-        .from('missions').select('review_of_mission_id, reprise_mode').eq('id', missionId).abortSignal(ac.signal).maybeSingle()
-      const row = m as { review_of_mission_id?: string | null; reprise_mode?: string | null } | null
-      // Reprise « preuves seulement » (L1) : pas de cotations à trancher, pas de bandeau.
-      const sourceId = row?.reprise_mode === 'evidence' ? null : (row?.review_of_mission_id ?? null)
-      if (ac.signal.aborted || !sourceId) { setSummary(null); return }
+      // Source servie par get_reprise_source (membres de la mission, même absents de l'ancienne).
+      const { data: srcRows, error: sErr } = await supabase
+        .rpc('get_reprise_source', { p_mission_id: missionId }).abortSignal(ac.signal)
+      if (ac.signal.aborted) return
+      if (sErr) console.error('ReviewSummaryStrip source:', sErr.message)
+      const src = srcRows?.[0]
+      // Reprise « preuves seulement » : pas de cotations à trancher, pas de bandeau.
+      if (!src || src.reprise_mode === 'evidence') { setSummary(null); return }
 
-      const [{ data: src }, { data: evals }, { count: scope }] = await Promise.all([
-        supabase.from('missions').select('name').eq('id', sourceId).abortSignal(ac.signal).maybeSingle(),
+      const [{ data: evals }, { count: scope }] = await Promise.all([
         supabase.from('control_assessments').select('review_delta').eq('mission_id', missionId).abortSignal(ac.signal),
         supabase.from('control_assessments').select('id', { count: 'exact', head: true }).eq('mission_id', missionId).abortSignal(ac.signal),
       ])
@@ -35,7 +36,7 @@ export function ReviewSummaryStrip({ missionId }: { missionId: string }): JSX.El
       const unchanged = rows.filter((r) => r.review_delta === 'unchanged').length
       const modified = rows.filter((r) => r.review_delta === 'modified').length
       setSummary({
-        sourceName: (src as { name?: string } | null)?.name ?? 'Revue précédente',
+        sourceName: src.same_framework ? src.name : `${src.name} (${src.framework_name})`,
         unchanged, modified,
         pending: Math.max(0, (scope ?? 0) - unchanged - modified),
       })

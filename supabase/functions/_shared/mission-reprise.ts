@@ -1,8 +1,8 @@
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2'
 
 /**
- * Reprise d'une mission précédente, même référentiel (L1, migration 00375).
- * Partagé par create-mission (choix à la création) et launch-review (revue périodique).
+ * Reprise d'une mission précédente (L1 même référentiel, L2 via correspondances ;
+ * migrations 00375-00376). Partagé par create-mission et launch-review.
  */
 
 export type RepriseMode = 'full' | 'evidence'
@@ -15,24 +15,24 @@ interface SourceCheck {
   sourceMissionId: string
   cabinetId: string
   clientOrgId: string
-  frameworkId: string
 }
 
 /**
  * Revalide côté serveur la mission source choisie par le client : même organisation
- * auditrice et même entité (D2), même référentiel, clôturée, non démo, dans
- * l'ancienneté maximale de l'organisation (D3). Retourne un message d'erreur ou null.
+ * auditrice et même entité (D2), clôturée, non démo, dans l'ancienneté maximale de
+ * l'organisation (D3). Le référentiel peut différer (L2) : seules les correspondances
+ * equivalent/partial serviront alors. Retourne un message d'erreur ou null.
  */
 export async function checkRepriseSource(admin: SupabaseClient, c: SourceCheck): Promise<string | null> {
   const { data: src, error } = await admin
     .from('missions')
-    .select('id, cabinet_id, client_id, framework_id, status, is_active, is_demo, updated_at')
+    .select('id, cabinet_id, client_id, status, is_active, is_demo, updated_at')
     .eq('id', c.sourceMissionId)
     .maybeSingle()
   if (error) { console.error('[mission-reprise] source:', error.message); return 'Mission à reprendre introuvable' }
   if (!src) return 'Mission à reprendre introuvable'
-  if (src.cabinet_id !== c.cabinetId || src.client_id !== c.clientOrgId || src.framework_id !== c.frameworkId) {
-    return 'Mission à reprendre non éligible (organisation, entité ou référentiel différent)'
+  if (src.cabinet_id !== c.cabinetId || src.client_id !== c.clientOrgId) {
+    return 'Mission à reprendre non éligible (organisation ou entité différente)'
   }
   if (src.status !== 'closure' || !src.is_active || src.is_demo) return 'Seule une mission clôturée peut être reprise'
 
@@ -63,19 +63,96 @@ interface SourceDoc {
   assessment: { control_id: string } | null
 }
 
+/** Une copie à faire : un document source vers un contrôle de la nouvelle mission. */
+interface CarryJob {
+  doc: SourceDoc
+  controlId: string | null
+  evidenceItemId: string | null
+  description: string | null
+}
+
 const MAX_CARRIED = 500
 const BATCH = 8
+const isCadrage = (d: string | null): boolean => (d ?? '').startsWith('[CADRAGE:')
 
 export interface CarryResult { copied: number; failed: number; truncated: boolean }
 
+async function frameworkControlIds(admin: SupabaseClient, frameworkId: string): Promise<Set<string>> {
+  const { data, error } = await admin.from('controls').select('id, domains!inner(framework_id)').eq('domains.framework_id', frameworkId)
+  if (error) console.error('[mission-reprise] controls:', error.message)
+  return new Set(((data ?? []) as Array<{ id: string }>).map((c) => c.id))
+}
+
+/**
+ * Même référentiel (L1) : chaque preuve garde son contrôle, sa preuve canonique et son
+ * étiquette de cadrage, sauf si son contrôle est exclu du nouveau périmètre.
+ */
+function sameFrameworkJobs(docs: SourceDoc[], excluded: Set<string>): CarryJob[] {
+  return docs
+    .map((d) => ({ doc: d, controlId: d.control_id ?? d.assessment?.control_id ?? null, evidenceItemId: d.evidence_item_id, description: d.description }))
+    .filter((j) => !(j.controlId && excluded.has(j.controlId)))
+}
+
+/**
+ * Autre référentiel (L2) : une preuve suit les correspondances equivalent/partial de ses
+ * contrôles d'origine vers les contrôles retenus de la nouvelle mission, une copie par
+ * contrôle cible. Les preuves canoniques et étiquettes de cadrage sont propres au
+ * référentiel d'origine : elles ne sont pas reportées.
+ */
+async function crosswalkJobs(admin: SupabaseClient, docs: SourceDoc[], targets: Set<string>): Promise<CarryJob[]> {
+  const itemIds = [...new Set(docs.filter((d) => !d.control_id && !d.assessment && d.evidence_item_id).map((d) => d.evidence_item_id as string))]
+  const controlsOfItem = new Map<string, string[]>()
+  if (itemIds.length > 0) {
+    const { data, error } = await admin.from('evidence_catalog').select('control_id, evidence_item_id').in('evidence_item_id', itemIds)
+    if (error) console.error('[mission-reprise] evidence_catalog:', error.message)
+    for (const r of (data ?? []) as Array<{ control_id: string; evidence_item_id: string }>) {
+      controlsOfItem.set(r.evidence_item_id, [...(controlsOfItem.get(r.evidence_item_id) ?? []), r.control_id])
+    }
+  }
+  const sourcesOf = (d: SourceDoc): string[] => {
+    const direct = d.control_id ?? d.assessment?.control_id ?? null
+    return direct ? [direct] : (d.evidence_item_id ? controlsOfItem.get(d.evidence_item_id) ?? [] : [])
+  }
+
+  const sourceIds = [...new Set(docs.flatMap(sourcesOf))]
+  if (sourceIds.length === 0 || targets.size === 0) return []
+  const { data: maps, error } = await admin.rpc('get_control_mappings_among', { p_control_ids: [...sourceIds, ...targets] })
+  if (error) { console.error('[mission-reprise] mappings:', error.message); return [] }
+  const linked = new Map<string, Set<string>>()
+  const link = (from: string, to: string): void => {
+    if (!targets.has(to)) return
+    linked.set(from, (linked.get(from) ?? new Set()).add(to))
+  }
+  for (const m of (maps ?? []) as Array<{ source_control_id: string; target_control_id: string; relationship: string }>) {
+    if (m.relationship !== 'equivalent' && m.relationship !== 'partial') continue
+    link(m.source_control_id, m.target_control_id)
+    link(m.target_control_id, m.source_control_id)
+  }
+
+  const jobs: CarryJob[] = []
+  for (const d of docs) {
+    const targetIds = new Set(sourcesOf(d).flatMap((s) => [...(linked.get(s) ?? [])]))
+    for (const t of targetIds) {
+      jobs.push({ doc: d, controlId: t, evidenceItemId: null, description: isCadrage(d.description) ? null : d.description })
+    }
+  }
+  return jobs
+}
+
 /**
  * Copie les preuves de la mission source dans la nouvelle mission : fichier copié sous
- * missions/<nouvelle mission>/ (le stockage est cloisonné par mission, cf. 00169), puis
- * ligne documents avec carried_from_document_id. Les preuves de contrôles exclus du
- * nouveau périmètre ne sont pas reprises. Non bloquant : un échec est compté, pas levé.
+ * missions/<nouvelle mission>/ (stockage cloisonné par mission, cf. 00169), puis ligne
+ * documents avec carried_from_document_id. Non bloquant : un échec est compté, pas levé.
  */
 export async function carryEvidence(admin: SupabaseClient, sourceMissionId: string, newMissionId: string): Promise<CarryResult> {
   const result: CarryResult = { copied: 0, failed: 0, truncated: false }
+
+  const { data: pair, error: pairErr } = await admin.from('missions').select('id, framework_id').in('id', [sourceMissionId, newMissionId])
+  if (pairErr) { console.error('[mission-reprise] missions:', pairErr.message); return result }
+  const fwOf = new Map(((pair ?? []) as Array<{ id: string; framework_id: string }>).map((m) => [m.id, m.framework_id]))
+  const sourceFw = fwOf.get(sourceMissionId)
+  const targetFw = fwOf.get(newMissionId)
+  if (!sourceFw || !targetFw) return result
 
   const { data: excl } = await admin.from('mission_exclusions').select('control_id').eq('mission_id', newMissionId)
   const excluded = new Set(((excl ?? []) as Array<{ control_id: string }>).map((e) => e.control_id))
@@ -90,24 +167,31 @@ export async function carryEvidence(admin: SupabaseClient, sourceMissionId: stri
   if (error) { console.error('[mission-reprise] documents:', error.message); return result }
 
   const prefix = `missions/${sourceMissionId}/`
-  const all = (data ?? []) as unknown as SourceDoc[]
-  result.truncated = all.length > MAX_CARRIED
-  const docs = all.slice(0, MAX_CARRIED).filter((d) => {
-    const controlId = d.control_id ?? d.assessment?.control_id ?? null
-    return d.file_path.startsWith(prefix) && !(controlId && excluded.has(controlId))
-  })
+  const docs = ((data ?? []) as unknown as SourceDoc[]).filter((d) => d.file_path.startsWith(prefix))
+
+  let jobs: CarryJob[]
+  if (sourceFw === targetFw) {
+    jobs = sameFrameworkJobs(docs, excluded)
+  } else {
+    const targets = await frameworkControlIds(admin, targetFw)
+    for (const id of excluded) targets.delete(id)
+    jobs = await crosswalkJobs(admin, docs, targets)
+  }
+  result.truncated = docs.length > MAX_CARRIED || jobs.length > MAX_CARRIED
+  jobs = jobs.slice(0, MAX_CARRIED)
 
   const stamp = Date.now()
-  const copyOne = async (d: SourceDoc, i: number): Promise<void> => {
+  const copyOne = async (j: CarryJob, i: number): Promise<void> => {
+    const d = j.doc
     const baseName = d.file_path.slice(d.file_path.lastIndexOf('/') + 1)
     const target = `missions/${newMissionId}/${stamp}_${i}_${baseName}`
     const { error: cpErr } = await admin.storage.from('documents').copy(d.file_path, target)
     if (cpErr) { console.error('[mission-reprise] copy:', cpErr.message); result.failed += 1; return }
     const { error: insErr } = await admin.from('documents').insert({
       mission_id: newMissionId,
-      control_id: d.control_id ?? d.assessment?.control_id ?? null,
-      evidence_item_id: d.evidence_item_id,
-      description: d.description,
+      control_id: j.controlId,
+      evidence_item_id: j.evidenceItemId,
+      description: j.description,
       uploaded_by: d.uploaded_by,
       file_name: d.file_name,
       file_path: target,
@@ -130,8 +214,8 @@ export async function carryEvidence(admin: SupabaseClient, sourceMissionId: stri
     result.copied += 1
   }
 
-  for (let i = 0; i < docs.length; i += BATCH) {
-    await Promise.all(docs.slice(i, i + BATCH).map((d, j) => copyOne(d, i + j)))
+  for (let i = 0; i < jobs.length; i += BATCH) {
+    await Promise.all(jobs.slice(i, i + BATCH).map((j, k) => copyOne(j, i + k)))
   }
   return result
 }

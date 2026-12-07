@@ -32,7 +32,7 @@ interface CreateMissionPayload {
   ai_consent_override?: boolean | null
   /** Surcharge de l'anonymisation IA (RFC 0012 P4). null = hérite de la fiche client. */
   ai_anonymize_override?: boolean | null
-  /** Reprise d'une mission clôturée (L1, migration 00375) : même org, entité, référentiel. */
+  /** Reprise d'une mission clôturée (L1/L2) : même org et entité ; autre référentiel via correspondances. */
   reprise_source_mission_id?: string | null
   /** full = cotations à confirmer + preuves ; evidence = preuves seules. Absent = aucune reprise. */
   reprise_mode?: 'full' | 'evidence' | null
@@ -242,7 +242,7 @@ Deno.serve(async (req) => {
     if (repriseSourceId && clientOrgId) {
       const repriseErr = await checkRepriseSource(supabaseAdmin, {
         sourceMissionId: repriseSourceId, cabinetId: callerProfile.organization_id,
-        clientOrgId, frameworkId: framework_id,
+        clientOrgId,
       })
       if (repriseErr) {
         return new Response(

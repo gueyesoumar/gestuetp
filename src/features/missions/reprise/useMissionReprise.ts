@@ -8,8 +8,11 @@ export type RepriseChoice = MissionRepriseMode | 'none'
 export interface MissionReprise {
   candidates: RepriseCandidate[]
   loading: boolean
-  /** Mission reprise : la plus récente dans l'ancienneté maximale de l'organisation. */
+  /** Missions reprenables (dans l'ancienneté maximale de l'organisation). */
+  eligible: RepriseCandidate[]
+  /** Mission reprise retenue : choisie, sinon la première proposée par le serveur. */
   source: RepriseCandidate | null
+  setSourceId: (id: string) => void
   choice: RepriseChoice
   setChoice: (c: RepriseChoice) => void
   /** Champs à joindre au payload create-mission (vides si aucune reprise). */
@@ -17,15 +20,16 @@ export interface MissionReprise {
 }
 
 /**
- * Reprise d'une mission précédente (L1) : missions clôturées de l'organisation sur la même
- * entité et le même référentiel. Le choix proposé par défaut est la reprise complète
- * (cotations à confirmer contrôle par contrôle, décision D1). Le serveur revalide tout.
- * L'état est indexé par la paire (entité, référentiel) : changer l'un réinitialise le choix.
+ * Reprise d'une mission précédente : même référentiel (L1) ou autre référentiel relié par
+ * les correspondances (L2). Le serveur ordonne : même référentiel d'abord, puis le plus
+ * d'exigences reliées. Reprise complète proposée par défaut, toujours à confirmer contrôle
+ * par contrôle (D1). L'état est indexé par la paire (entité, référentiel) : changer l'un
+ * réinitialise les choix. Le serveur revalide tout à la création.
  */
 export function useMissionReprise(clientOrgId: string | null | undefined, frameworkId: string | null | undefined): MissionReprise {
   const key = clientOrgId && frameworkId ? `${clientOrgId}|${frameworkId}` : null
   const [result, setResult] = useState<{ key: string; rows: RepriseCandidate[] } | null>(null)
-  const [picked, setPicked] = useState<{ key: string; choice: RepriseChoice } | null>(null)
+  const [picked, setPicked] = useState<{ key: string; choice?: RepriseChoice; sourceId?: string } | null>(null)
 
   useEffect(() => {
     if (!clientOrgId || !frameworkId) return
@@ -44,13 +48,23 @@ export function useMissionReprise(clientOrgId: string | null | undefined, framew
 
   const candidates = useMemo(() => (key && result?.key === key ? result.rows : []), [key, result])
   const loading = key !== null && result?.key !== key
-  const source = useMemo(() => candidates.find((c) => c.eligible) ?? null, [candidates])
-  const choice: RepriseChoice = key && picked?.key === key ? picked.choice : (source ? 'full' : 'none')
-  const setChoice = useCallback((c: RepriseChoice) => { if (key) setPicked({ key, choice: c }) }, [key])
+  const mine = key && picked?.key === key ? picked : null
+  const eligible = useMemo(() => candidates.filter((c) => c.eligible), [candidates])
+  const source = useMemo(
+    () => eligible.find((c) => c.mission_id === mine?.sourceId) ?? eligible[0] ?? null,
+    [eligible, mine?.sourceId],
+  )
+  const choice: RepriseChoice = mine?.choice ?? (source ? 'full' : 'none')
+  const setChoice = useCallback((c: RepriseChoice) => {
+    if (key) setPicked((p) => ({ ...(p?.key === key ? p : {}), key, choice: c }))
+  }, [key])
+  const setSourceId = useCallback((id: string) => {
+    if (key) setPicked((p) => ({ ...(p?.key === key ? p : {}), key, sourceId: id }))
+  }, [key])
   const payload = useMemo(
     () => (source && choice !== 'none' ? { reprise_source_mission_id: source.mission_id, reprise_mode: choice } : {}),
     [source, choice],
   )
 
-  return { candidates, loading, source, choice, setChoice, payload }
+  return { candidates, loading, eligible, source, setSourceId, choice, setChoice, payload }
 }

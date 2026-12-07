@@ -2440,11 +2440,38 @@ export interface Database {
         Returns: {
           mission_id: string
           name: string
+          framework_id: string
+          framework_name: string
+          same_framework: boolean
           closed_at: string
           lead_auditor_name: string | null
           rated_count: number
           evidence_count: number
+          linked_count: number
           eligible: boolean
+        }[]
+      }
+      get_reprise_source: {
+        Args: { p_mission_id: string }
+        Returns: {
+          mission_id: string
+          name: string
+          framework_name: string
+          same_framework: boolean
+          closed_at: string
+          reprise_mode: MissionRepriseMode | null
+        }[]
+      }
+      get_reprise_baseline: {
+        Args: { p_mission_id: string; p_control_id: string }
+        Returns: {
+          source_control_id: string
+          source_control_code: string
+          source_control_name: string
+          relationship: 'same' | 'equivalent' | 'partial'
+          conformity_level: string | null
+          observations: string | null
+          findings: unknown
         }[]
       }
       get_control_mappings_among: {
