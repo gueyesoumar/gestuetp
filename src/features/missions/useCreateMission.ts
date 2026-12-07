@@ -24,6 +24,9 @@ export interface CreateMissionPayload {
   ai_consent_override?: boolean | null
   /** Surcharge de l'anonymisation IA (RFC 0012 P4). null = hérite de la fiche client. */
   ai_anonymize_override?: boolean | null
+  /** Reprise d'une mission clôturée (L1) : revalidée côté serveur. */
+  reprise_source_mission_id?: string
+  reprise_mode?: 'full' | 'evidence'
 }
 
 interface UseCreateMissionResult {

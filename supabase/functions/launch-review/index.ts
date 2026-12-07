@@ -3,6 +3,7 @@ import { corsHeaders } from '../_shared/cors.ts'
 import { logActivity } from '../_shared/audit-log.ts'
 import { hasCabinetPerm } from '../_shared/cabinet-permissions.ts'
 import { notifyMany } from '../_shared/notify.ts'
+import { carryEvidence } from '../_shared/mission-reprise.ts'
 
 /**
  * Edge launch-review (n°18 Lot 3a). Crée un contrôle de REVUE pré-rempli à partir
@@ -123,8 +124,10 @@ Deno.serve(async (req) => {
     if (txErr || !newMissionId) { console.error('[launch-review] tx:', txErr?.message); return json({ error: 'Création du contrôle de revue impossible' }, 500) }
 
     // 8. Lien de revue.
-    const { error: linkErr } = await admin.from('missions').update({ review_of_mission_id: src.id }).eq('id', newMissionId)
+    const { error: linkErr } = await admin.from('missions').update({ review_of_mission_id: src.id, reprise_mode: 'full' }).eq('id', newMissionId)
     if (linkErr) console.error('[launch-review] link:', linkErr.message)
+    // Reprise complète (L1) : les preuves de la revue précédente suivent dans la nouvelle.
+    const carried = linkErr ? null : await carryEvidence(admin, src.id, newMissionId as string, caller.id)
 
     // 8.bis Acteurs : les interlocuteurs SI sont stockés par mission (client_contacts).
     //       On les recopie depuis la source pour pré-remplir la revue (non bloquant).
@@ -151,7 +154,7 @@ Deno.serve(async (req) => {
       link: `/missions/${newMissionId}`, metadata: { mission_id: newMissionId, review_of: src.id },
     })
 
-    return json({ success: true, mission_id: newMissionId, warning: teamWarning }, 201)
+    return json({ success: true, mission_id: newMissionId, warning: teamWarning, carried }, 201)
   } catch (err) {
     console.error('[launch-review]', err instanceof Error ? err.message : String(err))
     return json({ error: 'Erreur interne' }, 500)

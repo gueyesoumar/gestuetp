@@ -1,5 +1,6 @@
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
+import { prefillFromSourceQuestionnaire } from '../_shared/mission-reprise.ts'
 import { getClientContext } from '../_shared/client-context.ts'
 import { logActivity } from '../_shared/audit-log.ts'
 
@@ -81,7 +82,7 @@ Deno.serve(async (req) => {
     // 3. Charger la mission
     const { data: mission, error: mErr } = await supabaseAdmin
       .from('missions')
-      .select('id, framework_id, cabinet_id, client_id')
+      .select('id, framework_id, cabinet_id, client_id, review_of_mission_id')
       .eq('id', mission_id)
       .single()
 
@@ -279,7 +280,7 @@ Deno.serve(async (req) => {
             instance_id: instance.id,
             question_code: q.code,
             response: { value },
-            responded_by: caller.id,
+            responded_by: cp.id,
             is_prefilled: true,
           })
         }
@@ -296,6 +297,16 @@ Deno.serve(async (req) => {
           }
         }
       }
+    }
+
+    // 9.bis Reprise (L4) : réponses de la mission reprise au même questionnaire, pré-remplies
+    //       à confirmer par l'entité. Non bloquant.
+    const sourceMissionId = (mission as { review_of_mission_id?: string | null }).review_of_mission_id ?? null
+    if (sourceMissionId) {
+      prefilledCount += await prefillFromSourceQuestionnaire(supabaseAdmin, {
+        sourceMissionId, newMissionId: mission_id, instanceId: instance.id, templateId: template.id,
+        questions: selectedQuestions, respondedBy: cp.id,
+      })
     }
 
     // 10. Mettre a jour le statut de la mission vers 'scoping'

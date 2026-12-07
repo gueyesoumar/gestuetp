@@ -70,12 +70,9 @@ export function useFrameworkComparison(
         return
       }
 
-      // Charger les correspondances
+      // Charger les correspondances dans les deux sens (ids en corps POST : pas de limite d'URL)
       const { data: mappingsData, error: mapError } = await supabase
-        .from('control_mappings')
-        .select('*')
-        .in('source_control_id', sourceIds)
-        .in('target_control_id', targetIds)
+        .rpc('get_control_mappings_among', { p_control_ids: [...sourceIds, ...targetIds] })
         .abortSignal(abortController.signal)
 
       if (abortController.signal.aborted) return
@@ -90,10 +87,12 @@ export function useFrameworkComparison(
       const sourceMap = new Map(sourceControls.map((c) => [c.id, c]))
       const targetMap = new Map(targetControls.map((c) => [c.id, c]))
 
+      // Normalisation : la colonne de gauche est toujours le référentiel source choisi,
+      // quel que soit le sens de stockage de la correspondance.
       const rows: MappingRow[] = (mappingsData ?? [])
         .map((m) => {
-          const src = sourceMap.get(m.source_control_id)
-          const tgt = targetMap.get(m.target_control_id)
+          const src = sourceMap.get(m.source_control_id) ?? sourceMap.get(m.target_control_id)
+          const tgt = targetMap.get(m.target_control_id) ?? targetMap.get(m.source_control_id)
           if (!src || !tgt) return null
           return {
             sourceControl: src,

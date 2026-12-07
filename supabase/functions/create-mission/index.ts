@@ -3,6 +3,7 @@ import { corsHeaders } from '../_shared/cors.ts'
 import { logActivity } from '../_shared/audit-log.ts'
 import { hasCabinetPerm } from '../_shared/cabinet-permissions.ts'
 import { notifyMany } from '../_shared/notify.ts'
+import { carryEvidence, checkRepriseSource, parseRepriseMode } from '../_shared/mission-reprise.ts'
 
 type MissionKind = 'audit' | 'continuous_supervision'
 
@@ -31,6 +32,10 @@ interface CreateMissionPayload {
   ai_consent_override?: boolean | null
   /** Surcharge de l'anonymisation IA (RFC 0012 P4). null = hérite de la fiche client. */
   ai_anonymize_override?: boolean | null
+  /** Reprise d'une mission clôturée (L1/L2) : même org et entité ; autre référentiel via correspondances. */
+  reprise_source_mission_id?: string | null
+  /** full = cotations à confirmer + preuves ; evidence = preuves seules. Absent = aucune reprise. */
+  reprise_mode?: 'full' | 'evidence' | null
 }
 
 function quarterLabel(dateIso: string): string {
@@ -231,6 +236,22 @@ Deno.serve(async (req) => {
       )
     }
 
+    // 6.ter Reprise d'une mission précédente (L1) : revalidation serveur du choix client.
+    const repriseMode = parseRepriseMode(body.reprise_mode)
+    const repriseSourceId = repriseMode && typeof body.reprise_source_mission_id === 'string' ? body.reprise_source_mission_id : null
+    if (repriseSourceId && clientOrgId) {
+      const repriseErr = await checkRepriseSource(supabaseAdmin, {
+        sourceMissionId: repriseSourceId, cabinetId: callerProfile.organization_id,
+        clientOrgId,
+      })
+      if (repriseErr) {
+        return new Response(
+          JSON.stringify({ error: repriseErr }),
+          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        )
+      }
+    }
+
     // 6.bis Périmètre optionnel (refonte création) : le front fournit les CONTRÔLES
     //       retenus (granularité la plus fine). On persiste le complément en
     //       exclusions (modèle cohérent avec le cadrage). Absent -> aucune exclusion
@@ -335,6 +356,26 @@ Deno.serve(async (req) => {
       )
     }
 
+    // Reprise (L1) : lien vers la mission source + copie des preuves. Non bloquant :
+    // la mission existe, un échec de copie est signalé dans la réponse.
+    let carried: Awaited<ReturnType<typeof carryEvidence>> | null = null
+    if (repriseSourceId && repriseMode) {
+      const { error: linkErr } = await supabaseAdmin
+        .from('missions')
+        .update({ review_of_mission_id: repriseSourceId, reprise_mode: repriseMode })
+        .eq('id', newMissionId)
+      if (linkErr) console.error('create-mission reprise link:', linkErr.message)
+      else {
+        carried = await carryEvidence(supabaseAdmin, repriseSourceId, newMissionId as string, callerProfile.id)
+        await logActivity(supabaseAdmin, {
+          organizationId: callerProfile.organization_id, actorUserId: callerProfile.id,
+          action: 'mission.reprise', targetType: 'mission', targetId: newMissionId, targetLabel: name,
+          summary: `Reprise de la mission ${repriseSourceId} (${repriseMode === 'full' ? 'cotations et preuves' : 'preuves'}) : ${carried.copied} preuve(s) reprise(s), ${carried.expired} expirée(s), ${carried.requested} redemandée(s)`,
+          metadata: { source_mission_id: repriseSourceId, mode: repriseMode, ...carried },
+        })
+      }
+    }
+
     // Surcharge du consentement IA (RFC 0012, P2) : NULL = hérite de la fiche client ;
     // true/false = force pour cette mission. Non bloquant.
     if (body.ai_consent_override === true || body.ai_consent_override === false) {
@@ -394,7 +435,7 @@ Deno.serve(async (req) => {
     })
 
     return new Response(
-      JSON.stringify({ success: true, mission_id: newMissionId }),
+      JSON.stringify({ success: true, mission_id: newMissionId, carried }),
       { status: 201, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     )
   } catch (err) {

@@ -83,6 +83,8 @@ export interface Organization {
   discount_pct?: number
   /** Produit d'accueil (RFC 0006, migration 00199). */
   home_product?: string | null
+  /** Ancienneté maximale (mois) d'une mission reprise (L1, migration 00375). */
+  reprise_max_age_months?: number
   created_at: string
   updated_at: string
 }
@@ -120,6 +122,7 @@ export interface OrganizationUpdate {
   sector?: string | null
   description?: string | null
   is_active?: boolean
+  reprise_max_age_months?: number
 }
 
 export interface TenantConfig {
@@ -562,6 +565,9 @@ export interface Question {
 
 export type MissionKind = 'audit' | 'continuous_supervision'
 
+/** Reprise d'une mission précédente (L1) : cotations à confirmer + preuves, ou preuves seules. */
+export type MissionRepriseMode = 'full' | 'evidence'
+
 export interface Mission {
   id: string
   cabinet_id: string
@@ -579,6 +585,8 @@ export interface Mission {
   workflow_template_id?: string | null
   /** Mission précédente dont celle-ci est la revue périodique (n°18 Lot 3, migration 00364). */
   review_of_mission_id?: string | null
+  /** Mode de reprise de la mission review_of_mission_id (L1, migration 00375). */
+  reprise_mode?: MissionRepriseMode | null
   /** Surcharge du consentement IA pour cette mission (NULL = hérite du client ; RFC 0012, migration 00262). */
   ai_consent_override?: boolean | null
   /** Surcharge de l'anonymisation IA pour cette mission (NULL = hérite du client ; RFC 0012 P4, migration 00266). */
@@ -1069,6 +1077,10 @@ export interface Document {
   evidence_request_id: string | null
   /** Preuve canonique à laquelle ce document répond (migration 00275). */
   evidence_item_id: string | null
+  /** Preuve reprise d'une mission précédente : document d'origine (L1, migration 00375). */
+  carried_from_document_id?: string | null
+  /** Fin de validité de la preuve, NULL = sans échéance (L3, migration 00377). */
+  valid_until?: string | null
   uploaded_by: string
   file_name: string
   file_path: string
@@ -2425,6 +2437,92 @@ export interface Database {
     }
     Views: Record<string, never>
     Functions: {
+      get_reprise_candidates: {
+        Args: { p_client_org_id: string; p_framework_id: string }
+        Returns: {
+          mission_id: string
+          name: string
+          framework_id: string
+          framework_name: string
+          same_framework: boolean
+          closed_at: string
+          lead_auditor_name: string | null
+          rated_count: number
+          evidence_count: number
+          expired_count: number
+          linked_count: number
+          eligible: boolean
+        }[]
+      }
+      can_view_entity_history: {
+        Args: Record<string, never>
+        Returns: boolean
+      }
+      get_entity_compliance: {
+        Args: { p_client_org_id: string }
+        Returns: {
+          mission_id: string
+          name: string
+          framework_id: string
+          framework_name: string
+          status: MissionStatus
+          started_on: string | null
+          closed_at: string | null
+          score: number | null
+          rated_count: number
+          reprise_source_name: string | null
+          reprise_mode: MissionRepriseMode | null
+          reprise_confirmed: number | null
+          reprise_pending: number | null
+          reprise_until: string | null
+        }[]
+      }
+      get_entity_evidence: {
+        Args: { p_client_org_id: string }
+        Returns: {
+          document_id: string
+          file_name: string
+          mission_id: string
+          mission_name: string
+          framework_name: string
+          control_code: string | null
+          valid_until: string | null
+          uploaded_at: string
+          carried: boolean
+        }[]
+      }
+      get_reprise_source: {
+        Args: { p_mission_id: string }
+        Returns: {
+          mission_id: string
+          name: string
+          framework_name: string
+          same_framework: boolean
+          closed_at: string
+          reprise_mode: MissionRepriseMode | null
+        }[]
+      }
+      get_reprise_baseline: {
+        Args: { p_mission_id: string; p_control_id: string }
+        Returns: {
+          source_control_id: string
+          source_control_code: string
+          source_control_name: string
+          relationship: 'same' | 'equivalent' | 'partial'
+          conformity_level: string | null
+          observations: string | null
+          findings: unknown
+        }[]
+      }
+      get_control_mappings_among: {
+        Args: { p_control_ids: string[] }
+        Returns: {
+          source_control_id: string
+          target_control_id: string
+          relationship: string
+          notes: string | null
+        }[]
+      }
       get_subsidiary_ids: {
         Args: { parent_id: string }
         Returns: string[]
