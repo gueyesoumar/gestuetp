@@ -1,7 +1,6 @@
 import { useMemo, useState, useCallback } from 'react'
 import { ArrowLeft, Keyboard, RotateCcw } from 'lucide-react'
 import { useAuth } from '../../../hooks/useAuth'
-import { supabase } from '../../../lib/supabase'
 import { useAuditorAssessments } from '../useAuditorAssessments'
 import { useReviewAssessments } from '../useReviewAssessments'
 import { useFieldworkState } from './useFieldworkState'
@@ -25,6 +24,7 @@ import { FieldworkBulkToolbar } from './FieldworkBulkToolbar'
 import { useMissionStatusEvents } from '../useMissionStatusEvents'
 import { invokeEdgeFunction } from '../../../lib/invokeEdgeFunction'
 import type { DomainWithControls } from '../../frameworks/useFrameworkDetail'
+import { advanceMissionStatus } from '../advanceMissionStatus'
 import type { MissionMemberRow, ControlAssignmentRow, MissionDetail } from '../useMissionDetail'
 
 const RAIL_KEY = 'gestu:fieldwork-right-rail-open'
@@ -105,12 +105,7 @@ export function MissionFieldworkTab({ mission, domains, members, assignments, on
   const handleLaunchReview = useCallback(async () => {
     setLaunching(true)
     setReviewTransition(null)
-    const { error: updateError } = await supabase
-      .from('missions')
-      .update({ status: 'internal_review' })
-      .eq('id', mission.id)
-    if (updateError) {
-      console.error('[MissionFieldworkTab] launch review:', updateError.message)
+    if (!(await advanceMissionStatus(mission.id, 'fieldwork', 'internal_review'))) {
       setReviewTransition('Erreur lors de la transition.')
       setLaunching(false)
       return

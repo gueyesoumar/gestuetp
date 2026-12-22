@@ -1,6 +1,7 @@
 import { useState, useCallback } from 'react'
-import { Save } from 'lucide-react'
+import { Lock, Save } from 'lucide-react'
 import { supabase } from '../../../lib/supabase'
+import { useToast } from '../../../hooks/useToast'
 
 const OPTIONS = [
   { key: 'conformant', label: 'Conforme', color: 'border-green-500 bg-green-50 text-green-700' },
@@ -12,66 +13,68 @@ interface Props {
   missionId: string
   initialConclusion: string | null
   initialComment: string | null
+  isClosed: boolean
+  /** Chef de mission ou associé (la base applique la même règle). */
+  canEdit: boolean
+  onSaved: () => void
 }
 
-export function AuditConclusion({ missionId, initialConclusion, initialComment }: Props): JSX.Element {
+/** Conclusion d'audit : saisie avant la clôture, ou une seule fois après si elle manquait, puis figée. */
+export function AuditConclusion({ missionId, initialConclusion, initialComment, isClosed, canEdit, onSaved }: Props): JSX.Element {
+  const toast = useToast()
   const [conclusion, setConclusion] = useState<string | null>(initialConclusion)
   const [comment, setComment] = useState(initialComment ?? '')
+  const [recorded, setRecorded] = useState(initialConclusion !== null)
   const [saving, setSaving] = useState(false)
-  const [saved, setSaved] = useState(false)
+  const frozen = isClosed && recorded
+  const readOnly = frozen || !canEdit
 
   const handleSave = useCallback(async () => {
     setSaving(true)
-    setSaved(false)
-    const session = await supabase.auth.getSession()
-    const token = session.data.session?.access_token
-    if (!token) { setSaving(false); return }
-
-    const baseUrl = import.meta.env.VITE_SUPABASE_URL
-    const apikey = import.meta.env.VITE_SUPABASE_ANON_KEY
-
-    const res = await fetch(`${baseUrl}/rest/v1/missions?id=eq.${missionId}`, {
-      method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        'apikey': apikey,
-        'Authorization': `Bearer ${token}`,
-        'Prefer': 'return=minimal',
-      },
-      body: JSON.stringify({
-        audit_conclusion: conclusion,
-        audit_conclusion_comment: comment || null,
-      }),
-    })
-
-    if (!res.ok) console.error('AuditConclusion save failed', res.status)
-    else setSaved(true)
+    const { data, error } = await supabase
+      .from('missions')
+      .update({ audit_conclusion: conclusion, audit_conclusion_comment: comment || null })
+      .eq('id', missionId)
+      .select('id')
     setSaving(false)
-  }, [missionId, conclusion, comment])
+    if (error || (data ?? []).length === 0) {
+      toast.error('Conclusion non enregistrée', error ?? 'AuditConclusion : aucune ligne modifiée')
+      return
+    }
+    setRecorded(true)
+    toast.success('Conclusion enregistrée')
+    onSaved()
+  }, [missionId, conclusion, comment, onSaved, toast])
 
   return (
     <div>
-      <h4 className="text-sm font-bold text-gray-900 mb-3">Conclusion d&rsquo;audit</h4>
+      <h4 className="text-sm font-bold text-gray-900 mb-1">Conclusion d&rsquo;audit</h4>
+      <p className="text-xs text-gray-500 mb-3 flex items-center gap-1.5">
+        {frozen ? <><Lock size={12} /> Figée depuis la clôture de la mission.</>
+          : !canEdit ? 'Réservée au chef de mission et à l’associé.'
+          : isClosed ? 'Mission clôturée sans conclusion : vous pouvez l’enregistrer une seule fois.'
+          : 'Modifiable jusqu’à la clôture, puis figée.'}
+      </p>
       <div className="flex gap-3 mb-4">
         {OPTIONS.map((opt) => (
-          <button key={opt.key} type="button" onClick={() => setConclusion(opt.key)}
-            className={`flex-1 py-3 border-2 rounded-xl text-[13px] font-semibold text-center transition-all ${
-              conclusion === opt.key ? `${opt.color} ring-2 ring-forest-200` : 'border-gray-200 text-gray-400 hover:border-gray-300'
+          <button key={opt.key} type="button" onClick={() => setConclusion(opt.key)} disabled={readOnly} aria-pressed={conclusion === opt.key}
+            className={`flex-1 py-3 border-2 rounded-xl text-[13px] font-semibold text-center transition-all disabled:cursor-default ${
+              conclusion === opt.key ? `${opt.color} ring-2 ring-forest-200` : 'border-gray-200 text-gray-400 enabled:hover:border-gray-300'
             }`}>
             {opt.label}
           </button>
         ))}
       </div>
-      <textarea value={comment} onChange={(e) => setComment(e.target.value)} rows={3}
-        placeholder="Commentaire de conclusion (optionnel)..."
-        className="w-full px-4 py-3 border border-gray-200 rounded-xl text-[13px] text-gray-700 leading-relaxed outline-none focus:border-forest-500 focus:ring-2 focus:ring-forest-100 resize-y mb-3" />
-      <div className="flex items-center gap-3">
-        <button onClick={handleSave} disabled={saving || !conclusion}
+      <textarea value={comment} onChange={(e) => setComment(e.target.value)} rows={3} readOnly={readOnly}
+        aria-label="Commentaire de conclusion"
+        placeholder={readOnly ? 'Aucun commentaire' : 'Commentaire de conclusion (optionnel)'}
+        className="w-full px-4 py-3 border border-gray-200 rounded-xl text-[13px] text-gray-700 leading-relaxed outline-none focus:border-forest-500 focus:ring-2 focus:ring-forest-100 resize-y mb-3 read-only:bg-gray-50" />
+      {!readOnly && (
+        <button type="button" onClick={() => void handleSave()} disabled={saving || !conclusion}
           className="px-5 py-2.5 bg-forest-700 text-white rounded-lg text-[13px] font-semibold hover:bg-forest-900 disabled:opacity-50 transition-colors flex items-center gap-1.5">
           <Save size={14} /> {saving ? 'Enregistrement...' : 'Enregistrer la conclusion'}
         </button>
-        {saved && <span className="text-xs text-green-600 font-medium">Enregistr&eacute;</span>}
-      </div>
+      )}
     </div>
   )
 }
