@@ -17,6 +17,8 @@ interface ScopingProgressSidebarProps {
   onRemindClient: () => void
   onGenerateNote: () => void
   onValidateScoping: () => void
+  /** Chef de mission, associé ou permission d'affecter l'équipe. */
+  canValidateScoping: boolean
   onInvitePortal: () => void
   onNavigate: (tab: 'scope' | 'questionnaire' | 'documents' | 'risks') => void
   actionLoading: boolean
@@ -30,7 +32,7 @@ interface ScopingProgressSidebarProps {
 type ChecklistTab = 'scope' | 'questionnaire' | 'documents' | 'risks'
 interface CheckItem { label: string; done: boolean; active: boolean; tab?: ChecklistTab }
 
-export function ScopingProgressSidebar({ mission, client, risks, questionnaireProgress, documentsReceived, documentsExpected, onRemindClient, onGenerateNote, onValidateScoping, onInvitePortal, onNavigate, actionLoading, actionSuccess, isControle = false, showPortal = true }: ScopingProgressSidebarProps) {
+export function ScopingProgressSidebar({ mission, client, risks, questionnaireProgress, documentsReceived, documentsExpected, onRemindClient, onGenerateNote, onValidateScoping, canValidateScoping, onInvitePortal, onNavigate, actionLoading, actionSuccess, isControle = false, showPortal = true }: ScopingProgressSidebarProps) {
   const checklist = useMemo((): CheckItem[] => {
     // Sous-\u00e9tapes d\u00e9s\u00e9lectionnables via le template (RFC 0009). isStepEnabled
     // int\u00e8gre l'implicite moteur (controle masque Risques).
@@ -148,7 +150,8 @@ export function ScopingProgressSidebar({ mission, client, risks, questionnairePr
             className="flex items-center gap-2 px-3.5 py-2.5 border border-gray-200 rounded-lg text-xs text-gray-700 bg-white hover:bg-forest-50 hover:border-forest-300 transition-colors text-left disabled:opacity-50">
             <FileText size={15} className="w-5 text-center" /> G&eacute;n&eacute;rer la note de cadrage
           </button>
-          <button onClick={onValidateScoping} disabled={actionLoading}
+          <button onClick={onValidateScoping} disabled={actionLoading || !canValidateScoping}
+            title={canValidateScoping ? undefined : 'Réservé au chef de mission, à l’associé ou aux personnes qui affectent l’équipe'}
             className="flex items-center gap-2 px-3.5 py-2.5 rounded-lg text-xs font-semibold bg-forest-700 text-white hover:bg-forest-900 transition-colors disabled:opacity-50">
             <Check size={15} className="w-5 text-center" /> Valider le cadrage
           </button>

@@ -3,7 +3,6 @@ import { supabase } from '../../../lib/supabase'
 import type { MissionRiskInsert, MissionExclusionInsert } from '../../../types/database.types'
 
 interface UseSaveScopingResult {
-  saveMissionFields: (missionId: string, fields: { audit_objectives?: string; audit_criteria?: string; scoping_notes?: string }) => Promise<boolean>
   addExclusion: (data: MissionExclusionInsert) => Promise<boolean>
   removeExclusion: (id: string) => Promise<boolean>
   addRisk: (data: MissionRiskInsert) => Promise<boolean>
@@ -41,16 +40,6 @@ async function supabaseRpc(table: string, method: 'POST' | 'PATCH' | 'DELETE', b
 export function useSaveScoping(onSuccess?: () => void): UseSaveScopingResult {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-
-  const saveMissionFields = useCallback(async (missionId: string, fields: { audit_objectives?: string; audit_criteria?: string; scoping_notes?: string }): Promise<boolean> => {
-    setSaving(true)
-    setError(null)
-    const { error: err } = await supabaseRpc('missions', 'PATCH', fields, `id=eq.${missionId}`)
-    if (err) { setError('Erreur lors de la sauvegarde.'); setSaving(false); return false }
-    setSaving(false)
-    onSuccess?.()
-    return true
-  }, [onSuccess])
 
   const addExclusion = useCallback(async (data: MissionExclusionInsert): Promise<boolean> => {
     setSaving(true)
@@ -102,5 +91,5 @@ export function useSaveScoping(onSuccess?: () => void): UseSaveScopingResult {
     return true
   }, [onSuccess])
 
-  return { saveMissionFields, addExclusion, removeExclusion, addRisk, updateRisk, removeRisk, saving, error }
+  return { addExclusion, removeExclusion, addRisk, updateRisk, removeRisk, saving, error }
 }
