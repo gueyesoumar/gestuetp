@@ -1,6 +1,6 @@
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
-import { prefillFromSourceQuestionnaire } from '../_shared/mission-reprise.ts'
+import { prefillFromSourceQuestionnaire, requestExpiredEvidence } from '../_shared/mission-reprise.ts'
 import { getClientContext } from '../_shared/client-context.ts'
 import { logActivity } from '../_shared/audit-log.ts'
 
@@ -307,6 +307,8 @@ Deno.serve(async (req) => {
         sourceMissionId, newMissionId: mission_id, instanceId: instance.id, templateId: template.id,
         questions: selectedQuestions, respondedBy: cp.id,
       })
+      // La mission démarre : les preuves expirées de la mission reprise sont redemandées (L3).
+      await requestExpiredEvidence(supabaseAdmin, mission_id, cp.id)
     }
 
     // 10. Mettre a jour le statut de la mission vers 'scoping'

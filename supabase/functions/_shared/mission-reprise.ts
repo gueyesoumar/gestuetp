@@ -27,7 +27,7 @@ interface SourceCheck {
 export async function checkRepriseSource(admin: SupabaseClient, c: SourceCheck): Promise<string | null> {
   const { data: src, error } = await admin
     .from('missions')
-    .select('id, cabinet_id, client_id, status, is_active, is_demo, updated_at')
+    .select('id, cabinet_id, client_id, status, is_active, is_demo, closed_at')
     .eq('id', c.sourceMissionId)
     .maybeSingle()
   if (error) { console.error('[mission-reprise] source:', error.message); return 'Mission à reprendre introuvable' }
@@ -41,7 +41,7 @@ export async function checkRepriseSource(admin: SupabaseClient, c: SourceCheck):
   const months = Number((org as { reprise_max_age_months?: number } | null)?.reprise_max_age_months ?? 12)
   const limit = new Date()
   limit.setUTCMonth(limit.getUTCMonth() - months)
-  if (new Date(src.updated_at as string) < limit) return `Mission à reprendre trop ancienne (plus de ${months} mois)`
+  if (!src.closed_at || new Date(src.closed_at as string) < limit) return `Mission à reprendre trop ancienne (plus de ${months} mois)`
   return null
 }
 
@@ -75,13 +75,29 @@ interface CarryJob {
 
 const MAX_CARRIED = 500
 const BATCH = 8
+/** Au-delà, la copie s'arrête proprement : la réponse doit partir avant la limite de durée de la fonction. */
+const COPY_BUDGET_MS = 90_000
 const isCadrage = (d: string | null): boolean => (d ?? '').startsWith('[CADRAGE:')
 
-export interface CarryResult { copied: number; failed: number; truncated: boolean; expired: number; requested: number }
+export interface CarryResult {
+  copied: number
+  /** Copies en échec. */
+  failed: number
+  /** Copies non tentées (plafond ou temps imparti atteint). */
+  skipped: number
+  /** Preuves expirées, non reprises. */
+  expired: number
+  /** Parmi elles, preuves utiles à la mission que rien ne redemandera automatiquement. */
+  expired_manual: number
+  /** Lecture préalable impossible : aucune preuve n'a pu être reprise. */
+  aborted: boolean
+}
+
+export const CARRY_ABORTED: CarryResult = { copied: 0, failed: 0, skipped: 0, expired: 0, expired_manual: 0, aborted: true }
 
 async function frameworkControlIds(admin: SupabaseClient, frameworkId: string): Promise<Set<string>> {
   const { data, error } = await admin.from('controls').select('id, domains!inner(framework_id)').eq('domains.framework_id', frameworkId)
-  if (error) console.error('[mission-reprise] controls:', error.message)
+  if (error) throw new Error(`controls: ${error.message}`)
   return new Set(((data ?? []) as Array<{ id: string }>).map((c) => c.id))
 }
 
@@ -106,7 +122,7 @@ async function crosswalkJobs(admin: SupabaseClient, docs: SourceDoc[], targets: 
   const controlsOfItem = new Map<string, string[]>()
   if (itemIds.length > 0) {
     const { data, error } = await admin.from('evidence_catalog').select('control_id, evidence_item_id').in('evidence_item_id', itemIds)
-    if (error) console.error('[mission-reprise] evidence_catalog:', error.message)
+    if (error) throw new Error(`evidence_catalog: ${error.message}`)
     for (const r of (data ?? []) as Array<{ control_id: string; evidence_item_id: string }>) {
       controlsOfItem.set(r.evidence_item_id, [...(controlsOfItem.get(r.evidence_item_id) ?? []), r.control_id])
     }
@@ -119,7 +135,7 @@ async function crosswalkJobs(admin: SupabaseClient, docs: SourceDoc[], targets: 
   const sourceIds = [...new Set(docs.flatMap(sourcesOf))]
   if (sourceIds.length === 0 || targets.size === 0) return []
   const { data: maps, error } = await admin.rpc('get_control_mappings_among', { p_control_ids: [...sourceIds, ...targets] })
-  if (error) { console.error('[mission-reprise] mappings:', error.message); return [] }
+  if (error) throw new Error(`mappings: ${error.message}`)
   const linked = new Map<string, Set<string>>()
   const link = (from: string, to: string): void => {
     if (!targets.has(to)) return
@@ -142,48 +158,90 @@ async function crosswalkJobs(admin: SupabaseClient, docs: SourceDoc[], targets: 
 }
 
 /**
- * Preuves expirées (L3) qui répondaient à une preuve canonique : demande de mise à jour
- * dans la nouvelle mission, sur les lignes catalogue de contrôles retenus. Même référentiel
- * uniquement (une preuve canonique est propre à son référentiel). Retourne le nombre créé.
+ * Demande la mise à jour des preuves expirées de la mission reprise (L3). Appelée au
+ * DÉMARRAGE de la mission (envoi du questionnaire, ou affectation des contrôles), jamais à
+ * sa création : evidence-reminders relance l'entité par e-mail dès J+3. Même référentiel
+ * uniquement (une preuve canonique est propre à son référentiel), contrôles retenus
+ * uniquement. Une demande déjà présente n'est jamais recréée ni remise en attente.
+ * Non bloquant. Retourne le nombre de demandes créées.
  */
-async function requestExpired(admin: SupabaseClient, expired: SourceDoc[], valid: SourceDoc[], newMissionId: string, excluded: Set<string>, requestedBy: string): Promise<number> {
-  // Une preuve canonique encore couverte par un document valide n'est pas redemandée.
-  const stillValid = new Set(valid.map((d) => d.evidence_item_id).filter((x): x is string => !!x))
-  const itemIds = [...new Set(expired.map((d) => d.evidence_item_id).filter((x): x is string => !!x && !stillValid.has(x)))]
+export async function requestExpiredEvidence(admin: SupabaseClient, missionId: string, requestedBy: string): Promise<number> {
+  const fail = (step: string, message: string): number => { console.error(`[mission-reprise] expired ${step}:`, message); return 0 }
+
+  const { data: mission, error: mErr } = await admin.from('missions')
+    .select('framework_id, cabinet_id, review_of_mission_id').eq('id', missionId).maybeSingle()
+  if (mErr) return fail('mission', mErr.message)
+  if (!mission?.review_of_mission_id) return 0
+  const { data: src, error: sErr } = await admin.from('missions')
+    .select('id').eq('id', mission.review_of_mission_id)
+    .eq('cabinet_id', mission.cabinet_id).eq('framework_id', mission.framework_id).maybeSingle()
+  if (sErr) return fail('source', sErr.message)
+  if (!src) return 0
+
+  const today = new Date().toISOString().slice(0, 10)
+  const [old, current, requests, exclusions] = await Promise.all([
+    admin.from('documents').select('evidence_item_id').eq('mission_id', src.id).lt('valid_until', today).not('evidence_item_id', 'is', null),
+    admin.from('documents').select('evidence_item_id').eq('mission_id', missionId).not('evidence_item_id', 'is', null).or(`valid_until.is.null,valid_until.gte.${today}`),
+    admin.from('mission_evidence_requests').select('evidence_item_id, evidence_catalog_id').eq('mission_id', missionId),
+    admin.from('mission_exclusions').select('control_id').eq('mission_id', missionId),
+  ])
+  const readErr = old.error ?? current.error ?? requests.error ?? exclusions.error
+  if (readErr) return fail('read', readErr.message)
+
+  const itemsOf = (rows: Array<{ evidence_item_id: string | null }> | null): string[] =>
+    (rows ?? []).map((r) => r.evidence_item_id).filter((x): x is string => !!x)
+  const settled = new Set([...itemsOf(current.data), ...itemsOf(requests.data)])
+  const itemIds = [...new Set(itemsOf(old.data))].filter((id) => !settled.has(id))
   if (itemIds.length === 0) return 0
-  const { data, error } = await admin.from('evidence_catalog').select('id, control_id').in('evidence_item_id', itemIds)
-  if (error) { console.error('[mission-reprise] expired catalog:', error.message); return 0 }
-  const ids = ((data ?? []) as Array<{ id: string; control_id: string }>).filter((r) => !excluded.has(r.control_id)).map((r) => r.id)
-  return (await createEvidenceRequests(admin, newMissionId, ids, requestedBy)) ?? 0
+
+  const { data: catalog, error: cErr } = await admin.from('evidence_catalog').select('id, control_id').in('evidence_item_id', itemIds)
+  if (cErr) return fail('catalog', cErr.message)
+  const excluded = new Set(((exclusions.data ?? []) as Array<{ control_id: string }>).map((e) => e.control_id))
+  const requested = new Set(((requests.data ?? []) as Array<{ evidence_catalog_id: string | null }>).map((r) => r.evidence_catalog_id))
+  const ids = ((catalog ?? []) as Array<{ id: string; control_id: string }>)
+    .filter((r) => !excluded.has(r.control_id) && !requested.has(r.id)).map((r) => r.id)
+  return (await createEvidenceRequests(admin, missionId, ids, requestedBy)) ?? 0
 }
 
 /**
  * Copie les preuves de la mission source dans la nouvelle mission : fichier copié sous
  * missions/<nouvelle mission>/ (stockage cloisonné par mission, cf. 00169), puis ligne
  * documents avec carried_from_document_id et la même validité. Les preuves expirées ne
- * sont pas reprises (L3). Non bloquant : un échec est compté, pas levé.
+ * sont pas reprises (L3). Non bloquant : un échec est compté, pas levé. À appeler EN
+ * DERNIER : la copie peut être longue, la mission doit déjà être complète par ailleurs.
  */
-export async function carryEvidence(admin: SupabaseClient, sourceMissionId: string, newMissionId: string, requestedBy: string): Promise<CarryResult> {
-  const result: CarryResult = { copied: 0, failed: 0, truncated: false, expired: 0, requested: 0 }
+export async function carryEvidence(admin: SupabaseClient, sourceMissionId: string, newMissionId: string): Promise<CarryResult> {
+  try {
+    return await copyEvidence(admin, sourceMissionId, newMissionId)
+  } catch (err) {
+    console.error('[mission-reprise] carry:', err instanceof Error ? err.message : String(err))
+    return { ...CARRY_ABORTED }
+  }
+}
+
+async function copyEvidence(admin: SupabaseClient, sourceMissionId: string, newMissionId: string): Promise<CarryResult> {
+  const deadline = Date.now() + COPY_BUDGET_MS
+  const result: CarryResult = { copied: 0, failed: 0, skipped: 0, expired: 0, expired_manual: 0, aborted: false }
 
   const { data: pair, error: pairErr } = await admin.from('missions').select('id, framework_id').in('id', [sourceMissionId, newMissionId])
-  if (pairErr) { console.error('[mission-reprise] missions:', pairErr.message); return result }
+  if (pairErr) throw new Error(`missions: ${pairErr.message}`)
   const fwOf = new Map(((pair ?? []) as Array<{ id: string; framework_id: string }>).map((m) => [m.id, m.framework_id]))
   const sourceFw = fwOf.get(sourceMissionId)
   const targetFw = fwOf.get(newMissionId)
-  if (!sourceFw || !targetFw) return result
+  if (!sourceFw || !targetFw) throw new Error('missions: référentiel introuvable')
 
-  const { data: excl } = await admin.from('mission_exclusions').select('control_id').eq('mission_id', newMissionId)
+  const { data: excl, error: exclErr } = await admin.from('mission_exclusions').select('control_id').eq('mission_id', newMissionId)
+  if (exclErr) throw new Error(`mission_exclusions: ${exclErr.message}`)
   const excluded = new Set(((excl ?? []) as Array<{ control_id: string }>).map((e) => e.control_id))
 
-  const { data, error } = await admin
+  const { data, error, count } = await admin
     .from('documents')
-    .select('id, file_name, file_path, file_size, mime_type, description, control_id, evidence_item_id, uploaded_by, ai_sensitivity, ai_pii_count, ai_financial_count, ai_secret_count, ai_exposure_at, ai_detected_categories, valid_until, assessment:control_assessments(control_id)')
+    .select('id, file_name, file_path, file_size, mime_type, description, control_id, evidence_item_id, uploaded_by, ai_sensitivity, ai_pii_count, ai_financial_count, ai_secret_count, ai_exposure_at, ai_detected_categories, valid_until, assessment:control_assessments(control_id)', { count: 'exact' })
     .eq('mission_id', sourceMissionId)
     .or('assessment_id.not.is.null,control_id.not.is.null,evidence_item_id.not.is.null,description.like.[CADRAGE:*')
     .order('created_at', { ascending: true })
-    .limit(MAX_CARRIED + 1)
-  if (error) { console.error('[mission-reprise] documents:', error.message); return result }
+    .limit(MAX_CARRIED)
+  if (error) throw new Error(`documents: ${error.message}`)
 
   const prefix = `missions/${sourceMissionId}/`
   const today = new Date().toISOString().slice(0, 10)
@@ -191,17 +249,20 @@ export async function carryEvidence(admin: SupabaseClient, sourceMissionId: stri
   const expired = all.filter((d) => d.valid_until !== null && d.valid_until < today)
   const docs = all.filter((d) => !(d.valid_until !== null && d.valid_until < today))
   result.expired = expired.length
-  if (sourceFw === targetFw) result.requested = await requestExpired(admin, expired, docs, newMissionId, excluded, requestedBy)
 
   let jobs: CarryJob[]
   if (sourceFw === targetFw) {
     jobs = sameFrameworkJobs(docs, excluded)
+    // Une preuve canonique sera redemandée au démarrage (requestExpiredEvidence), pas les autres.
+    result.expired_manual = new Set(sameFrameworkJobs(expired, excluded).map((j) => j.doc).filter((d) => !d.evidence_item_id)).size
   } else {
     const targets = await frameworkControlIds(admin, targetFw)
     for (const id of excluded) targets.delete(id)
     jobs = await crosswalkJobs(admin, docs, targets)
+    result.expired_manual = new Set((await crosswalkJobs(admin, expired, targets)).map((j) => j.doc)).size
   }
-  result.truncated = all.length > MAX_CARRIED || jobs.length > MAX_CARRIED
+  // Documents au-delà du plafond de lecture + copies au-delà du plafond de copie.
+  result.skipped = Math.max(0, (count ?? 0) - (data?.length ?? 0)) + Math.max(0, jobs.length - MAX_CARRIED)
   jobs = jobs.slice(0, MAX_CARRIED)
 
   const stamp = Date.now()
@@ -240,6 +301,7 @@ export async function carryEvidence(admin: SupabaseClient, sourceMissionId: stri
   }
 
   for (let i = 0; i < jobs.length; i += BATCH) {
+    if (Date.now() > deadline) { result.skipped += jobs.length - i; break }
     await Promise.all(jobs.slice(i, i + BATCH).map((j, k) => copyOne(j, i + k)))
   }
   return result

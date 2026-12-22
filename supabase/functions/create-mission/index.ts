@@ -3,7 +3,7 @@ import { corsHeaders } from '../_shared/cors.ts'
 import { logActivity } from '../_shared/audit-log.ts'
 import { hasCabinetPerm } from '../_shared/cabinet-permissions.ts'
 import { notifyMany } from '../_shared/notify.ts'
-import { carryEvidence, checkRepriseSource, parseRepriseMode } from '../_shared/mission-reprise.ts'
+import { carryEvidence, checkRepriseSource, parseRepriseMode, type CarryResult } from '../_shared/mission-reprise.ts'
 
 type MissionKind = 'audit' | 'continuous_supervision'
 
@@ -356,24 +356,15 @@ Deno.serve(async (req) => {
       )
     }
 
-    // Reprise (L1) : lien vers la mission source + copie des preuves. Non bloquant :
-    // la mission existe, un échec de copie est signalé dans la réponse.
-    let carried: Awaited<ReturnType<typeof carryEvidence>> | null = null
+    // Reprise (L1) : lien vers la mission source. Les preuves sont copiées tout à la fin.
+    let repriseLinked = false
     if (repriseSourceId && repriseMode) {
       const { error: linkErr } = await supabaseAdmin
         .from('missions')
         .update({ review_of_mission_id: repriseSourceId, reprise_mode: repriseMode })
         .eq('id', newMissionId)
       if (linkErr) console.error('create-mission reprise link:', linkErr.message)
-      else {
-        carried = await carryEvidence(supabaseAdmin, repriseSourceId, newMissionId as string, callerProfile.id)
-        await logActivity(supabaseAdmin, {
-          organizationId: callerProfile.organization_id, actorUserId: callerProfile.id,
-          action: 'mission.reprise', targetType: 'mission', targetId: newMissionId, targetLabel: name,
-          summary: `Reprise de la mission ${repriseSourceId} (${repriseMode === 'full' ? 'cotations et preuves' : 'preuves'}) : ${carried.copied} preuve(s) reprise(s), ${carried.expired} expirée(s), ${carried.requested} redemandée(s)`,
-          metadata: { source_mission_id: repriseSourceId, mode: repriseMode, ...carried },
-        })
-      }
+      repriseLinked = !linkErr
     }
 
     // Surcharge du consentement IA (RFC 0012, P2) : NULL = hérite de la fiche client ;
@@ -434,8 +425,21 @@ Deno.serve(async (req) => {
       metadata: { mission_id: newMissionId },
     })
 
+    // Reprise (L1) : copie des preuves EN DERNIER (étape longue). Non bloquant : le résultat
+    // est renvoyé pour que l'écran signale les preuves manquantes.
+    let carried: CarryResult | null = null
+    if (repriseLinked && repriseSourceId) {
+      carried = await carryEvidence(supabaseAdmin, repriseSourceId, newMissionId as string)
+      await logActivity(supabaseAdmin, {
+        organizationId: callerProfile.organization_id, actorUserId: callerProfile.id,
+        action: 'mission.reprise', targetType: 'mission', targetId: newMissionId, targetLabel: name,
+        summary: `Reprise de la mission ${repriseSourceId} (${repriseMode === 'full' ? 'cotations et preuves' : 'preuves'}) : ${carried.copied} preuve(s) reprise(s), ${carried.failed + carried.skipped} non copiée(s), ${carried.expired} expirée(s)`,
+        metadata: { source_mission_id: repriseSourceId, mode: repriseMode, ...carried },
+      })
+    }
+
     return new Response(
-      JSON.stringify({ success: true, mission_id: newMissionId, carried }),
+      JSON.stringify({ success: true, mission_id: newMissionId, carried, reprise_failed: !!repriseSourceId && !repriseLinked }),
       { status: 201, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     )
   } catch (err) {
