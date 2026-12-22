@@ -50,7 +50,8 @@ export function ControlWorkArea({ assessment, autoAdvance, saving, saveError, is
   const findingsHook = useAssessmentFindings(assessment.id)
 
   const isSubmittedOrAbove = assessment.status === 'submitted' || assessment.status === 'in_review' || assessment.status === 'approved'
-  const readOnly = isSubmittedOrAbove
+  // Un relecteur ne modifie pas les travaux d'un autre, même rejetés : la base le refuse (00383).
+  const readOnly = isSubmittedOrAbove || isReviewer
   const canReview = isReviewer && isSubmittedOrAbove && assessment.status !== 'approved'
 
   // Les documents ne servent plus qu'à la vue de revue ; le dépôt de preuves est

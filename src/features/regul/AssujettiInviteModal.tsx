@@ -87,10 +87,11 @@ export function AssujettiInviteModal({ entityOrgId, entityName, missions, prefil
   const updatePermission = async (contactId: string, perm: ClientPermission): Promise<void> => {
     if (!singleMissionId) return
     setSavingPerm(contactId); setError(null)
-    const { error: upErr } = await supabase
-      .from('client_mission_access').update({ permission: perm }).eq('contact_id', contactId).eq('mission_id', singleMissionId)
+    const { data: updated, error: upErr } = await supabase
+      .from('client_mission_access').update({ permission: perm }).eq('contact_id', contactId).eq('mission_id', singleMissionId).select('contact_id')
     setSavingPerm(null)
     if (upErr) { console.error('[AssujettiInviteModal] update permission:', upErr.message); setError('Impossible de modifier le rôle.'); return }
+    if ((updated ?? []).length === 0) { setError('Vous n’avez pas le droit de modifier ce rôle sur cette mission.'); return }
     setAccess((prev) => prev.map((a) => (a.contact_id === contactId && a.mission_id === singleMissionId ? { ...a, permission: perm } : a)))
   }
 
