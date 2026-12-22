@@ -52,6 +52,7 @@ export function RegulMissionCreatePage(): JSX.Element {
       toast.error('Tous les champs sont requis')
       return
     }
+    if (reprise.blockedReason) { toast.warn(reprise.blockedReason); return }
     if (endDate < startDate) { toast.error('La date de fin doit suivre la date de début'); return }
     const res = await createMission({
       name: finalName,
@@ -67,7 +68,11 @@ export function RegulMissionCreatePage(): JSX.Element {
       workflow_template_id: workflowTemplateId || undefined,
       ...reprise.payload,
     })
-    if (res.ok) { toast.success('Mission de contrôle créée'); navigate('/controles') }
+    if (res.ok) {
+      if (res.warning) toast.warn('Reprise incomplète', { description: res.warning, duration: 12000 })
+      toast.success('Mission de contrôle créée')
+      navigate('/controles')
+    }
     else toast.error(res.error ?? 'Création impossible')
   }
 

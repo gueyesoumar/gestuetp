@@ -27,18 +27,16 @@ export function ReviewSummaryStrip({ missionId }: { missionId: string }): JSX.El
       // Reprise « preuves seulement » : pas de cotations à trancher, pas de bandeau.
       if (!src || src.reprise_mode === 'evidence') { setSummary(null); return }
 
-      const [{ data: evals }, { count: scope }] = await Promise.all([
-        supabase.from('control_assessments').select('review_delta').eq('mission_id', missionId).abortSignal(ac.signal),
-        supabase.from('control_assessments').select('id', { count: 'exact', head: true }).eq('mission_id', missionId).abortSignal(ac.signal),
-      ])
+      // Décompte limité aux contrôles ayant une évaluation précédente (get_reprise_progress).
+      const { data: progress, error: pErr } = await supabase
+        .rpc('get_reprise_progress', { p_mission_id: missionId }).abortSignal(ac.signal)
       if (ac.signal.aborted) return
-      const rows = (evals ?? []) as Array<{ review_delta: string | null }>
-      const unchanged = rows.filter((r) => r.review_delta === 'unchanged').length
-      const modified = rows.filter((r) => r.review_delta === 'modified').length
+      if (pErr) console.error('ReviewSummaryStrip progress:', pErr.message)
+      const p = progress?.[0]
+      if (!p) { setSummary(null); return }
       setSummary({
         sourceName: src.same_framework ? src.name : `${src.name} (${src.framework_name})`,
-        unchanged, modified,
-        pending: Math.max(0, (scope ?? 0) - unchanged - modified),
+        unchanged: p.unchanged, modified: p.modified, pending: p.pending,
       })
     }
     void load()

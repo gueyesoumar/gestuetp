@@ -1,6 +1,7 @@
 import { useState, useCallback } from 'react'
 import { invokeEdgeFunction } from '../../lib/invokeEdgeFunction'
 import type { MissionKind } from '../../types/database.types'
+import { repriseWarning, type RepriseOutcome } from './reprise/repriseOutcome'
 
 export interface CreateMissionPayload {
   name: string
@@ -29,23 +30,30 @@ export interface CreateMissionPayload {
   reprise_mode?: 'full' | 'evidence'
 }
 
+export interface CreateMissionResult {
+  ok: boolean
+  error?: string
+  /** Mission créée, mais reprise incomplète : à montrer à l'utilisateur. */
+  warning?: string | null
+}
+
 interface UseCreateMissionResult {
-  createMission: (payload: CreateMissionPayload) => Promise<{ ok: boolean; error?: string }>
+  createMission: (payload: CreateMissionPayload) => Promise<CreateMissionResult>
   creating: boolean
 }
 
 export function useCreateMission(): UseCreateMissionResult {
   const [creating, setCreating] = useState(false)
 
-  const createMission = useCallback(async (payload: CreateMissionPayload): Promise<{ ok: boolean; error?: string }> => {
+  const createMission = useCallback(async (payload: CreateMissionPayload): Promise<CreateMissionResult> => {
     setCreating(true)
-    const res = await invokeEdgeFunction('create-mission', payload as unknown as Record<string, unknown>)
+    const res = await invokeEdgeFunction<RepriseOutcome>('create-mission', payload as unknown as Record<string, unknown>)
     setCreating(false)
     if (!res.ok) {
       console.error('useCreateMission:', res.error)
       return { ok: false, error: res.error }
     }
-    return { ok: true }
+    return { ok: true, warning: repriseWarning(res.data ?? {}) }
   }, [])
 
   return { createMission, creating }

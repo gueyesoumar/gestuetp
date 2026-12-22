@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { supabase } from '../../../lib/supabase'
 import { useToast } from '../../../hooks/useToast'
+import { readValidityInput } from './validityInput'
 import { validityStatus, VALIDITY_CLASS, VALIDITY_LABEL } from './validityStatus'
 
 interface Props {
@@ -15,7 +16,7 @@ const fmt = (iso: string): string => new Date(iso).toLocaleDateString('fr-FR')
 
 /**
  * Validité d'une preuve (L3) : pastille de statut ; un clic ouvre la saisie de la date
- * de fin de validité (vide = sans échéance). Une preuve expirée n'est pas reprise dans
+ * de fin de validité, « Retirer » la supprime (sans échéance). Une preuve expirée n'est pas reprise dans
  * la mission suivante.
  */
 export function EvidenceValidity({ documentId, validUntil, revisedAt, readOnly }: Props): JSX.Element {
@@ -39,14 +40,28 @@ export function EvidenceValidity({ documentId, validUntil, revisedAt, readOnly }
     setEditing(false)
   }
 
+  const commit = (input: HTMLInputElement): void => {
+    const read = readValidityInput(input.value, input.validity.valid, value)
+    if (read.kind === 'save') { void save(read.value); return }
+    if (read.kind === 'invalid') toast.warn('Date incomplète ou invalide : rien n’a été modifié')
+    setEditing(false)
+  }
+
   if (editing && !readOnly) {
     return (
       <span className="inline-flex shrink-0 items-center gap-1">
         <label className="sr-only" htmlFor={`validity-${documentId}`}>Valide jusqu&apos;au</label>
-        <input id={`validity-${documentId}`} type="date" defaultValue={value} disabled={saving} autoFocus
-          onBlur={(e) => void save(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Escape') setEditing(false); if (e.key === 'Enter') void save(e.currentTarget.value) }}
+        <input id={`validity-${documentId}`} type="date" min="2000-01-01" max="2100-12-31" defaultValue={value} disabled={saving} autoFocus
+          onBlur={(e) => { if (e.relatedTarget?.id !== `validity-clear-${documentId}`) commit(e.currentTarget) }}
+          onKeyDown={(e) => { if (e.key === 'Escape') setEditing(false); if (e.key === 'Enter') { e.preventDefault(); commit(e.currentTarget) } }}
           className="h-6 rounded border border-gray-200 px-1 text-[11px]" />
+        {value && (
+          <button id={`validity-clear-${documentId}`} type="button" disabled={saving}
+            onMouseDown={(e) => e.preventDefault()} onClick={() => void save('')} onBlur={() => setEditing(false)}
+            className="rounded px-1.5 py-0.5 text-[11px] font-medium text-gray-600 hover:bg-gray-100 disabled:opacity-50">
+            Retirer
+          </button>
+        )}
       </span>
     )
   }

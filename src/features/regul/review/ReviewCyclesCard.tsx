@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useReviewCycles, reviewStatus } from './useReviewCycles'
 import { useToast } from '../../../hooks/useToast'
+import { repriseWarning, type RepriseOutcome } from '../../missions/reprise/repriseOutcome'
 
 const OPTIONS = [
   { v: '', l: 'Aucune (pas de revue)' },
@@ -32,10 +33,13 @@ export function ReviewCyclesCard({ orgId, frameworks }: { orgId: string; framewo
     setLaunching(sourceMissionId)
     const r = await launchReview(sourceMissionId)
     setLaunching(null)
-    const res = r.data as { mission_id?: string; warning?: string | null } | undefined
+    // Réponse de launch-review (l'invoke générique la type unknown).
+    const res = r.data as ({ mission_id?: string; warning?: string | null } & RepriseOutcome) | undefined
     if (r.ok && res?.mission_id) {
+      const incomplete = repriseWarning(res)
+      if (incomplete) toast.warn('Reprise incomplète', { description: incomplete, duration: 12000 })
       if (res.warning) toast.warn(res.warning)
-      else toast.success('Contrôle de revue créé')
+      if (!incomplete && !res.warning) toast.success('Contrôle de revue créé')
       navigate(`/controles/${res.mission_id}`)
     } else toast.error(r.error ?? 'Lancement impossible')
   }

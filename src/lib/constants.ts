@@ -806,10 +806,23 @@ export const POLICY_EVIDENCE_WEIGHT: Record<PolicyEvidenceStrength, number> = { 
 export const POLICY_MATURITY_WEIGHT = 0.15
 
 // Reprise d'une mission précédente (L1, migration 00375). Clés = missions.reprise_mode + 'none'.
-export const REPRISE_OPTIONS: ReadonlyArray<{ key: 'full' | 'evidence' | 'none'; label: string; hint: string }> = [
-  { key: 'full', label: 'Cotations et preuves', hint: 'Recommandé. Cotations et constats proposés contrôle par contrôle, à confirmer ; preuves encore valides reprises, preuves expirées redemandées.' },
-  { key: 'evidence', label: 'Preuves seulement', hint: 'Preuves encore valides reprises, preuves expirées redemandées ; toutes les cotations sont à établir.' },
-  { key: 'none', label: 'Partir de zéro', hint: 'Aucune reprise : collecte complète auprès de l’entité.' },
+// hint : même référentiel ; crossHint : autre référentiel (aucune preuve n'y est redemandée automatiquement).
+export const REPRISE_OPTIONS: ReadonlyArray<{ key: 'full' | 'evidence' | 'none'; label: string; hint: string; crossHint: string }> = [
+  {
+    key: 'full', label: 'Cotations et preuves',
+    hint: 'Recommandé. Cotations et constats proposés contrôle par contrôle, à confirmer ; preuves encore valides reprises. Les preuves expirées du catalogue sont redemandées au démarrage de la mission, les autres sont à redemander vous-même.',
+    crossHint: 'Recommandé. Cotations des exigences équivalentes proposées, à confirmer ; preuves encore valides reprises. Les preuves expirées sont à redemander vous-même.',
+  },
+  {
+    key: 'evidence', label: 'Preuves seulement',
+    hint: 'Toutes les cotations sont à établir ; preuves encore valides reprises. Les preuves expirées du catalogue sont redemandées au démarrage de la mission, les autres sont à redemander vous-même.',
+    crossHint: 'Toutes les cotations sont à établir ; preuves encore valides reprises. Les preuves expirées sont à redemander vous-même.',
+  },
+  {
+    key: 'none', label: 'Partir de zéro',
+    hint: 'Aucune reprise : collecte complète auprès de l’entité.',
+    crossHint: 'Aucune reprise : collecte complète auprès de l’entité.',
+  },
 ]
 // Ancienneté maximale d'une mission reprise (organizations.reprise_max_age_months, 1 à 36).
 export const REPRISE_MAX_AGE_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [

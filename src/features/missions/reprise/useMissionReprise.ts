@@ -8,6 +8,11 @@ export type RepriseChoice = MissionRepriseMode | 'none'
 export interface MissionReprise {
   candidates: RepriseCandidate[]
   loading: boolean
+  /** La recherche a échoué : ne pas confondre avec « aucune mission à reprendre ». */
+  failed: boolean
+  retry: () => void
+  /** Motif interdisant la création (recherche en cours, ou en échec sans choix explicite). */
+  blockedReason: string | null
   /** Missions reprenables (dans l'ancienneté maximale de l'organisation). */
   eligible: RepriseCandidate[]
   /** Mission reprise retenue : choisie, sinon la première proposée par le serveur. */
@@ -28,7 +33,8 @@ export interface MissionReprise {
  */
 export function useMissionReprise(clientOrgId: string | null | undefined, frameworkId: string | null | undefined): MissionReprise {
   const key = clientOrgId && frameworkId ? `${clientOrgId}|${frameworkId}` : null
-  const [result, setResult] = useState<{ key: string; rows: RepriseCandidate[] } | null>(null)
+  const [result, setResult] = useState<{ key: string; rows: RepriseCandidate[]; failed: boolean } | null>(null)
+  const [attempt, setAttempt] = useState(0)
   const [picked, setPicked] = useState<{ key: string; choice?: RepriseChoice; sourceId?: string } | null>(null)
 
   useEffect(() => {
@@ -41,13 +47,15 @@ export function useMissionReprise(clientOrgId: string | null | undefined, framew
         .abortSignal(ac.signal)
       if (ac.signal.aborted) return
       if (error) console.error('useMissionReprise:', error.message)
-      setResult({ key: k, rows: error ? [] : (data ?? []) })
+      setResult({ key: k, rows: error ? [] : (data ?? []), failed: !!error })
     })()
     return () => ac.abort()
-  }, [clientOrgId, frameworkId])
+  }, [clientOrgId, frameworkId, attempt])
 
+  const retry = useCallback(() => { setResult(null); setAttempt((n) => n + 1) }, [])
   const candidates = useMemo(() => (key && result?.key === key ? result.rows : []), [key, result])
   const loading = key !== null && result?.key !== key
+  const failed = key !== null && result?.key === key && result.failed
   const mine = key && picked?.key === key ? picked : null
   const eligible = useMemo(() => candidates.filter((c) => c.eligible), [candidates])
   const source = useMemo(
@@ -66,5 +74,11 @@ export function useMissionReprise(clientOrgId: string | null | undefined, framew
     [source, choice],
   )
 
-  return { candidates, loading, eligible, source, setSourceId, choice, setChoice, payload }
+  const blockedReason = loading
+    ? 'Recherche des missions précédentes en cours, patientez un instant.'
+    : failed && mine?.choice !== 'none'
+      ? 'La recherche des missions précédentes a échoué : réessayez ou choisissez de partir de zéro.'
+      : null
+
+  return { candidates, loading, failed, retry, blockedReason, eligible, source, setSourceId, choice, setChoice, payload }
 }

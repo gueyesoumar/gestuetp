@@ -587,6 +587,8 @@ export interface Mission {
   review_of_mission_id?: string | null
   /** Mode de reprise de la mission review_of_mission_id (L1, migration 00375). */
   reprise_mode?: MissionRepriseMode | null
+  /** Date de clôture, posée par trigger uniquement (migration 00375). */
+  closed_at?: string | null
   /** Surcharge du consentement IA pour cette mission (NULL = hérite du client ; RFC 0012, migration 00262). */
   ai_consent_override?: boolean | null
   /** Surcharge de l'anonymisation IA pour cette mission (NULL = hérite du client ; RFC 0012 P4, migration 00266). */
@@ -2501,6 +2503,10 @@ export interface Database {
           closed_at: string
           reprise_mode: MissionRepriseMode | null
         }[]
+      }
+      get_reprise_progress: {
+        Args: { p_mission_id: string }
+        Returns: { unchanged: number; modified: number; pending: number }[]
       }
       get_reprise_baseline: {
         Args: { p_mission_id: string; p_control_id: string }

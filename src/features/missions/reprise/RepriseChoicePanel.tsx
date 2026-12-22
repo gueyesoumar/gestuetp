@@ -1,15 +1,18 @@
 import { History } from 'lucide-react'
 import { REPRISE_OPTIONS } from '../../../lib/constants'
 import { RepriseCandidateList } from './RepriseCandidateList'
+import { RepriseSearchError } from './RepriseSearchError'
 import type { MissionReprise } from './useMissionReprise'
 
 /**
  * Choix de reprise à la création d'une mission (L1 même référentiel, L2 via
  * correspondances). Rend null si l'organisation n'a aucune mission clôturée
- * reprenable sur cette entité.
+ * reprenable sur cette entité ; signale une recherche en cours ou en échec.
  */
 export function RepriseChoicePanel({ reprise }: { reprise: MissionReprise }): JSX.Element | null {
   const { candidates, source, choice, setChoice } = reprise
+  if (reprise.loading) return <p role="status" className="text-[12.5px] text-gray-500">Recherche des missions précédentes de cette entité</p>
+  if (reprise.failed) return <RepriseSearchError reprise={reprise} />
   if (candidates.length === 0) return null
 
   return (
@@ -40,7 +43,7 @@ export function RepriseChoicePanel({ reprise }: { reprise: MissionReprise }): JS
                   onChange={() => setChoice(o.key)} className="mt-1 accent-forest-700" />
                 <span>
                   <span className="block text-[13px] font-semibold text-gray-900">{o.label}</span>
-                  <span className="block text-[12px] text-gray-600">{o.hint}</span>
+                  <span className="block text-[12px] text-gray-600">{source.same_framework ? o.hint : o.crossHint}</span>
                 </span>
               </label>
             ))}
