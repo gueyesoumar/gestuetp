@@ -10,16 +10,17 @@ do $$
 declare
   u record; m record; t record; v_rows int;
 begin
-  -- Un membre sans permission d'affectation, et une mission de son cabinet dont il n'est ni chef ni associé.
+  -- Un membre et une mission de son cabinet dont il n'est ni chef ni associé. De préférence sans
+  -- can_assign_team, mais tous les scénarios doivent être refusés même avec cette permission.
   select us.id, us.auth_id, us.organization_id into u
   from public.users us
   join public.missions mi on mi.cabinet_id = us.organization_id
    and mi.lead_auditor_id is distinct from us.id and mi.associate_id is distinct from us.id
   where us.is_active and us.role <> 'client' and us.auth_id is not null
-    and not public.user_has_cabinet_permission(us.id, 'can_assign_team')
+  order by public.user_has_cabinet_permission(us.id, 'can_assign_team')
   limit 1;
   if u.id is null then
-    insert into lockdown_results values (0, 'Préparation', 'ÉCHEC : aucun membre sans can_assign_team avec une mission');
+    insert into lockdown_results values (0, 'Préparation', 'ÉCHEC : aucun membre hors chef et associé avec une mission');
     return;
   end if;
   select * into m from public.missions
