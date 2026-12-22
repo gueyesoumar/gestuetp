@@ -2,6 +2,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { logActivity } from '../_shared/audit-log.ts'
 import { hasCabinetPerm } from '../_shared/cabinet-permissions.ts'
+import { findLinkedOrgByRegistration } from '../_shared/org-links.ts'
 
 // Gëstu Vendor (RFC 0020 Lot 1) : creation d'un tiers / fournisseur.
 // Materialise le NOEUD organisation fournisseur (eager, reconcilie par n. d'immatriculation),
@@ -68,13 +69,10 @@ Deno.serve(async (req) => {
     const managerId = caller.organization_id
     const reg = (body.registration_number ?? '').trim()
 
-    // 4. Reconciliation / creation du NOEUD fournisseur. Garde dure : un n. vide ne
-    //    declenche JAMAIS de deduplication (sinon fusion de deux orgs distinctes).
-    let vendorOrgId: string | null = null
-    if (reg) {
-      const { data: existing } = await admin.from('organizations').select('id').eq('registration_number', reg).limit(1)
-      if (existing && existing.length > 0) vendorOrgId = existing[0].id
-    }
+    // 4. Réconciliation / création du NOEUD fournisseur. Un noeud portant le même numéro
+    //    n'est réutilisé que s'il est DÉJÀ lié à l'appelant (le numéro est public) ; sinon
+    //    on crée un noeud distinct, sans le signaler.
+    let vendorOrgId = await findLinkedOrgByRegistration(admin, managerId, reg)
     if (!vendorOrgId) {
       // RFC 0007 : la nature 'supplier' vit sur l'ARETE, jamais en types[] (contrainte
       // organizations_types_canonical limite types aux 4 valeurs canoniques). Le noeud

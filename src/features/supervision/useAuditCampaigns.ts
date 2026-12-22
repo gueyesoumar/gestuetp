@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback } from 'react'
 import { supabase } from '../../lib/supabase'
+import { invokeEdgeFunction } from '../../lib/invokeEdgeFunction'
 import { useAuth } from '../../hooks/useAuth'
+import { useToast } from '../../hooks/useToast'
 import type { AuditCampaign, AuditCampaignInsert, CampaignStatus } from '../../types/database.types'
 
 export interface CampaignSummary extends AuditCampaign {
@@ -24,6 +26,7 @@ interface UseAuditCampaignsReturn {
 
 export function useAuditCampaigns(): UseAuditCampaignsReturn {
   const { profile } = useAuth()
+  const toast = useToast()
   const [campaigns, setCampaigns] = useState<CampaignSummary[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -140,69 +143,22 @@ export function useAuditCampaigns(): UseAuditCampaignsReturn {
     return () => controller.abort()
   }, [profile?.organization_id, refreshKey])
 
+  // Création et suppression par Edge Function : les missions ne s'écrivent plus depuis le
+  // navigateur (migration 00380). L'organisation est déduite de la session côté serveur.
   const createCampaign = useCallback(async (data: AuditCampaignInsert, entityIds: string[]): Promise<string | null> => {
-    if (!profile?.organization_id) return null
     setCreating(true)
-
-    // 1. Create the campaign
-    const { data: campaignRaw, error: campErr } = await supabase
-      .from('audit_campaigns')
-      .insert(data as never)
-      .select('id')
-      .single()
-    const campaign = campaignRaw as { id: string } | null
-
-    if (campErr || !campaign) {
-      console.error('createCampaign:', campErr?.message)
-      setCreating(false)
-      return null
-    }
-
-    const campaignId = campaign.id
-
-    // 2. Create missions for each entity (direct INSERT, requires policy 00060)
-    const missions = entityIds.map((entityId) => ({
-      cabinet_id: profile.organization_id,
-      client_id: entityId,
-      framework_id: data.framework_id,
-      name: data.name,
-      status: 'initialization' as const,
-      campaign_id: campaignId,
-      start_date: data.period_start,
-      end_date: data.period_end,
-    }))
-
-    const { error: mErr } = await supabase
-      .from('missions')
-      .insert(missions)
-
-    if (mErr) {
-      console.error('createCampaign missions:', mErr.message)
-      // Rollback : supprimer la campagne créée pour ne pas laisser un état incohérent
-      await supabase.from('audit_campaigns').delete().eq('id', campaignId)
-      setCreating(false)
-      return null
-    }
-
-    // 3. Activate the campaign
-    const { error: actErr } = await supabase
-      .from('audit_campaigns')
-      .update({ status: 'active' as CampaignStatus } as never)
-      .eq('id', campaignId)
-
-    if (actErr) {
-      console.error('createCampaign activate:', actErr.message)
-      // Rollback complet : missions + campagne
-      await supabase.from('missions').delete().eq('campaign_id', campaignId)
-      await supabase.from('audit_campaigns').delete().eq('id', campaignId)
-      setCreating(false)
-      return null
-    }
-
+    const res = await invokeEdgeFunction<{ campaign_id: string }>('manage-campaign', {
+      action: 'create', name: data.name, framework_id: data.framework_id, period_label: data.period_label,
+      period_start: data.period_start, period_end: data.period_end, entity_ids: entityIds,
+    })
     setCreating(false)
+    if (!res.ok || !res.data) {
+      toast.error(res.error ?? 'Création de la campagne impossible')
+      return null
+    }
     refetch()
-    return campaignId
-  }, [profile?.organization_id, refetch])
+    return res.data.campaign_id
+  }, [refetch, toast])
 
   const updateStatus = useCallback(async (campaignId: string, status: CampaignStatus): Promise<boolean> => {
     const { error: err } = await supabase
@@ -222,47 +178,18 @@ export function useAuditCampaigns(): UseAuditCampaignsReturn {
 
   const deleteCampaign = useCallback(async (campaignId: string, deleteMissions: boolean): Promise<boolean> => {
     setDeleting(true)
-
-    if (deleteMissions) {
-      // Delete the missions linked to this campaign first (cascade will clean up assessments etc.)
-      const { error: mErr } = await supabase
-        .from('missions')
-        .delete()
-        .eq('campaign_id', campaignId)
-
-      if (mErr) {
-        console.error('deleteCampaign missions:', mErr.message)
-        setDeleting(false)
-        return false
-      }
-    } else {
-      // Detach missions from the campaign (keep them as standalone)
-      const { error: detachErr } = await supabase
-        .from('missions')
-        .update({ campaign_id: null })
-        .eq('campaign_id', campaignId)
-
-      if (detachErr) {
-        console.error('detachCampaignMissions:', detachErr.message)
-        setDeleting(false)
-        return false
-      }
-    }
-
-    // Delete the campaign itself
-    const { error: err } = await supabase
-      .from('audit_campaigns')
-      .delete()
-      .eq('id', campaignId)
-
+    const res = await invokeEdgeFunction('manage-campaign', {
+      action: 'delete', campaign_id: campaignId, delete_missions: deleteMissions,
+    })
     setDeleting(false)
-    if (err) {
-      console.error('deleteCampaign:', err.message)
+    if (!res.ok) {
+      toast.error(res.error ?? 'Suppression de la campagne impossible')
       return false
     }
+    toast.success('Campagne supprimée')
     refetch()
     return true
-  }, [refetch])
+  }, [refetch, toast])
 
   return { campaigns, loading, error, createCampaign, creating, updateStatus, deleteCampaign, deleting, refetch }
 }

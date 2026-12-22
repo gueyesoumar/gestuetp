@@ -1,4 +1,4 @@
-import { createClient } from 'npm:@supabase/supabase-js@2'
+import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { logActivity } from '../_shared/audit-log.ts'
 
@@ -20,6 +20,29 @@ function json(data: Record<string, unknown>, status = 200): Response {
     status,
     headers: { ...corsHeaders, 'Content-Type': 'application/json' },
   })
+}
+
+// Format posé par seed-demo-data (demoSlug). create-client ne peut pas le produire : son
+// suffixe horodaté est plus long.
+const DEMO_SLUG = /^client-demo-[0-9a-z]+-[0-9a-z]{1,4}$/
+
+/**
+ * Ne garde que les organisations réellement créées pour la démo. Le drapeau is_demo de la
+ * fiche ne suffit pas : il a pu être posé sur une organisation réelle avant 00381.
+ */
+async function keepDemoOrgs(admin: SupabaseClient, orgIds: string[], cabinetId: string): Promise<string[]> {
+  if (orgIds.length === 0) return []
+  const { data: orgs, error: orgError } = await admin
+    .from('organizations').select('id, slug').in('id', orgIds).contains('types', ['client'])
+  const { data: others, error: otherError } = await admin
+    .from('cabinet_clients').select('client_org_id').in('client_org_id', orgIds).neq('cabinet_id', cabinetId)
+  if (orgError || otherError) {
+    throw new Error(`keepDemoOrgs: ${orgError?.message ?? otherError?.message}`)
+  }
+  const shared = new Set(((others ?? []) as Array<{ client_org_id: string }>).map((o) => o.client_org_id))
+  return ((orgs ?? []) as Array<{ id: string; slug: string }>)
+    .filter((o) => DEMO_SLUG.test(o.slug) && !shared.has(o.id))
+    .map((o) => o.id)
 }
 
 Deno.serve(async (req) => {
@@ -78,7 +101,11 @@ Deno.serve(async (req) => {
       .eq('cabinet_id', cabinetId)
       .eq('is_demo', true)
       .eq('demo_owner_id', ownerId)
-    const orgIds = (fiches ?? []).map((f) => (f as { client_org_id: string | null }).client_org_id).filter((v): v is string => !!v)
+    const ficheOrgIds = (fiches ?? []).map((f) => (f as { client_org_id: string | null }).client_org_id).filter((v): v is string => !!v)
+    const orgIds = await keepDemoOrgs(admin, ficheOrgIds, cabinetId)
+    if (orgIds.length < ficheOrgIds.length) {
+      console.warn('[delete-demo-data] organisations conservées (non créées pour la démo):', ficheOrgIds.length - orgIds.length)
+    }
 
     const { error: ficheErr } = await admin
       .from('cabinet_clients')

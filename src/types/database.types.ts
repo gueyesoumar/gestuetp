@@ -570,6 +570,8 @@ export interface Mission {
   name: string
   description: string | null
   status: MissionStatus
+  audit_conclusion?: string | null
+  audit_conclusion_comment?: string | null
   kind: MissionKind
   /** Moteur figé à la création (RFC 0003, migration 00181). */
   workflow_version?: 'audit' | 'controle'

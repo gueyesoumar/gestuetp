@@ -7,6 +7,8 @@ import type { ScopingNoteData } from '../../reports/scoping-note/context'
 import { supabase } from '../../../lib/supabase'
 import { useScopingData } from './useScopingData'
 import { useSaveScoping } from './useSaveScoping'
+import { advanceMissionStatus } from '../advanceMissionStatus'
+import { useCabinetPermissions } from '../../../hooks/useCabinetPermissions'
 import { useReviewLabels } from '../../organization-settings/useReviewLabels'
 import { useMissionEvidenceRequests } from '../useMissionEvidenceRequests'
 import { useMissionDocuments } from '../useMissionDocuments'
@@ -55,6 +57,8 @@ export function MissionScopingTab({ mission, members, domains, client, onRefetch
   // portail client Comply, qui échouait avec « Fiche client introuvable ».
   const isSupervision = hasCapability('supervision')
   const { lead, associate } = useReviewLabels()
+  const { canAssignTeam } = useCabinetPermissions()
+  const canValidateScoping = canAssignTeam || (!!profile && (profile.id === mission.lead_auditor_id || profile.id === mission.associate_id))
   const { exclusions, risks, loading, error, refetch: refetchScoping } = useScopingData(mission.id)
   const { addExclusion, removeExclusion, addRisk, removeRisk, saving, error: saveError } = useSaveScoping(refetchScoping)
   const { answeredCount, totalCount } = useMissionQuestionnaire(mission.id)
@@ -180,25 +184,8 @@ export function MissionScopingTab({ mission, members, domains, client, onRefetch
     setActionLoading(true)
     setActionSuccess(null)
 
-    const url = `${import.meta.env.VITE_SUPABASE_URL}/rest/v1/missions?id=eq.${mission.id}`
-    const session = await supabase.auth.getSession()
-    const token = session.data.session?.access_token
-
-    const res = await fetch(url, {
-      method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        'apikey': import.meta.env.VITE_SUPABASE_ANON_KEY,
-        'Authorization': `Bearer ${token}`,
-        'Prefer': 'return=minimal',
-      },
-      body: JSON.stringify({ status: 'planning' }),
-    })
-
-    if (!res.ok) {
-      const text = await res.text()
-      console.error('handleValidateScoping:', res.status, text)
-      setActionSuccess('Erreur lors de la validation du cadrage.')
+    if (!(await advanceMissionStatus(mission.id, 'scoping', 'planning'))) {
+      setActionSuccess('Validation impossible : la mission n’est pas en cadrage, ou vous n’avez pas ce droit.')
     } else {
       setActionSuccess('Cadrage valid\u00e9. La mission passe en phase Planification.')
       onRefetch()
@@ -283,6 +270,7 @@ export function MissionScopingTab({ mission, members, domains, client, onRefetch
           onRemindClient={handleRemindClient}
           onGenerateNote={handleGenerateNote}
           onValidateScoping={handleValidateScoping}
+          canValidateScoping={canValidateScoping}
           onInvitePortal={() => { setPortalPrefill(null); setShowPortalModal(true) }}
           onNavigate={(tab) => setActiveTab(tab)}
           actionLoading={actionLoading}

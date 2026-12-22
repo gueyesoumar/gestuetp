@@ -240,12 +240,19 @@ export function MissionClosureTab({ mission, onRefetch }: MissionClosureTabProps
               </p>
             </div>
           )}
-          <AuditConclusion
-            missionId={mission.id}
-            initialConclusion={(mission as unknown as Record<string, unknown>).audit_conclusion as string | null ?? null}
-            initialComment={(mission as unknown as Record<string, unknown>).audit_conclusion_comment as string | null ?? null}
-          />
         </>
+      )}
+
+      {/* Conclusion : à saisir avant la clôture, qui la fige (migration 00380). */}
+      {(isClosed || scoring || userRole.isPrivileged) && (
+        <AuditConclusion
+          missionId={mission.id}
+          initialConclusion={mission.audit_conclusion ?? null}
+          initialComment={mission.audit_conclusion_comment ?? null}
+          isClosed={isClosed || scoring !== null}
+          canEdit={userRole.isPrivileged}
+          onSaved={onRefetch}
+        />
       )}
 
       <ConfirmDialog
