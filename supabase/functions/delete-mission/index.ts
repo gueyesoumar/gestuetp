@@ -1,5 +1,6 @@
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
+import { logActivity } from '../_shared/audit-log.ts'
 import { hasCabinetPerm } from '../_shared/cabinet-permissions.ts'
 
 Deno.serve(async (req) => {
@@ -55,7 +56,7 @@ Deno.serve(async (req) => {
     // 4. Verifier que la mission existe et appartient au cabinet de l'appelant
     const { data: mission, error: missionError } = await supabaseAdmin
       .from('missions')
-      .select('id, cabinet_id, associate_id, status')
+      .select('id, name, cabinet_id, client_id, framework_id, associate_id, status, is_demo, created_at')
       .eq('id', mission_id)
       .single()
 
@@ -93,10 +94,11 @@ Deno.serve(async (req) => {
     }
 
     // 5. Supprimer la mission (CASCADE supprime tout : membres, assessments, validations, docs, etc.)
-    const { error: deleteError } = await supabaseAdmin
+    const { data: deleted, error: deleteError } = await supabaseAdmin
       .from('missions')
       .delete()
       .eq('id', mission_id)
+      .select('id')
 
     if (deleteError) {
       console.error('delete-mission:', deleteError.message)
@@ -104,6 +106,25 @@ Deno.serve(async (req) => {
         JSON.stringify({ error: 'Erreur lors de la suppression' }),
         { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       )
+    }
+
+    // Piste d'audit (fail-open). Le trigger de missions ne voit pas l'auteur en
+    // service_role : sans cette entrée, la suppression ne laisserait aucune trace.
+    // Rien à journaliser si une requête simultanée a déjà supprimé la mission.
+    if ((deleted ?? []).length > 0) {
+      await logActivity(supabaseAdmin, {
+        organizationId: mission.cabinet_id,
+        actorUserId: callerProfile.id,
+        action: 'mission.deleted',
+        targetType: 'mission',
+        targetId: mission.id,
+        targetLabel: mission.name,
+        summary: `Mission supprimée : ${mission.name}`,
+        metadata: {
+          status: mission.status, client_id: mission.client_id, framework_id: mission.framework_id,
+          is_demo: mission.is_demo, created_at: mission.created_at,
+        },
+      })
     }
 
     return new Response(
