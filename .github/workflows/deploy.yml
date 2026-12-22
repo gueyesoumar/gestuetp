@@ -2,7 +2,8 @@ name: Deploy
 
 # Déploiement backend piloté par la branche = environnement :
 #   push staging → env « staging »    (projet Supabase test)      — auto
-#   push main    → env « production » (projet Supabase jibbl)     — APPROBATION requise
+#   main         → env « production » (projet Supabase jibbl)     - déclenchement MANUEL
+#                  (onglet Actions → Deploy → Run workflow, branche main)
 #
 # Le frontend est déployé par Vercel (push → build). Ce workflow ne gère que la
 # base (migrations via scripts/migrate.sh) et les edge functions.
@@ -11,11 +12,14 @@ name: Deploy
 #   secret  DATABASE_URL           chaîne de connexion Postgres de l'env
 #   secret  SUPABASE_ACCESS_TOKEN  jeton CLI Supabase (peut être partagé repo-level)
 #   var     SUPABASE_PROJECT_REF   ref du projet Supabase de l'env
-# L'env « production » doit avoir une règle « Required reviewers » (garde-fou prod).
+# Dépôt privé : la règle « Required reviewers » n'est pas disponible et les secrets
+# d'environnement exigent GitHub Pro. Le déclenchement manuel remplace l'approbation :
+# fusionner dans main ne déploie donc NI la base NI les edge functions.
 
 on:
   push:
-    branches: [staging, main]
+    branches: [staging]
+  workflow_dispatch:
 
 concurrency:
   group: deploy-${{ github.ref }}
@@ -24,6 +28,7 @@ concurrency:
 jobs:
   changes:
     name: Detect changes
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     outputs:
       migrations: ${{ steps.filter.outputs.migrations }}
@@ -44,8 +49,16 @@ jobs:
   deploy:
     name: Migrate & deploy functions
     needs: changes
-    # Rien à faire si ni migrations ni fonctions n'ont bougé (évite une approbation inutile).
-    if: needs.changes.outputs.migrations == 'true' || needs.changes.outputs.functions == 'true'
+    # push staging : seulement si des migrations ou des fonctions ont bougé.
+    # Manuel : production complète (rejouable sans risque), depuis main et par le
+    # propriétaire uniquement, y compris en cas de relance d'une exécution.
+    if: >-
+      !cancelled() && (
+        (github.event_name == 'push' &&
+          (needs.changes.outputs.migrations == 'true' || needs.changes.outputs.functions == 'true')) ||
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+          github.actor == github.repository_owner && github.triggering_actor == github.repository_owner)
+      )
     runs-on: ubuntu-latest
     environment: ${{ github.ref == 'refs/heads/main' && 'production' || 'staging' }}
     steps:
@@ -57,13 +70,13 @@ jobs:
           version: latest
 
       - name: Apply migrations
-        if: needs.changes.outputs.migrations == 'true'
+        if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.migrations == 'true'
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: bash scripts/migrate.sh
 
       - name: Deploy edge functions
-        if: needs.changes.outputs.functions == 'true'
+        if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.functions == 'true'
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
         run: bash scripts/deploy-edge-functions.sh "${{ vars.SUPABASE_PROJECT_REF }}"

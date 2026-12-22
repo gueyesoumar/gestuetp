@@ -2,6 +2,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { logActivity } from '../_shared/audit-log.ts'
 import { hasCabinetPerm } from '../_shared/cabinet-permissions.ts'
+import { findLinkedOrgByRegistration } from '../_shared/org-links.ts'
 
 // P1a (RFC 0007) — Création EAGER d'un client.
 // Avant : `cabinet_clients` était inséré côté client (fiche orpheline), et
@@ -99,27 +100,10 @@ Deno.serve(async (req) => {
     const regNumber = (body.client_registration_number ?? '').trim()
 
     // 4. Réconciliation / création du NŒUD organisation.
-    //    Garde dure (risque n°1 P1a) : un numéro d'immatriculation VIDE ne
-    //    déclenche JAMAIS de déduplication — sinon deux organisations réelles
-    //    distinctes fusionneraient (fuite inter-tenant). Sans n°, on crée toujours
-    //    un nouveau nœud.
-    let clientOrgId: string | null = null
-    if (regNumber) {
-      const { data: existing, error: dedupErr } = await supabaseAdmin
-        .from('organizations')
-        .select('id')
-        .contains('types', ['client'])
-        .eq('registration_number', regNumber)
-        .limit(1)
-      if (dedupErr) {
-        console.error('create-client dedup:', dedupErr.message)
-        return new Response(
-          JSON.stringify({ error: "Erreur lors de la résolution de l'organisation" }),
-          { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
-        )
-      }
-      if (existing && existing.length > 0) clientOrgId = existing[0].id
-    }
+    //    On ne réutilise un nœud portant le même numéro que s'il est DÉJÀ lié à ce
+    //    cabinet : le numéro est public et ne donne aucun droit sur l'organisation d'un
+    //    tiers. Sinon (ou sans numéro) on crée un nœud distinct, sans le signaler.
+    let clientOrgId = await findLinkedOrgByRegistration(supabaseAdmin, cabinetId, regNumber, 'client')
 
     if (!clientOrgId) {
       // Identité durable positionnée sur le nœud (SPLIT §8.1). Le contexte de

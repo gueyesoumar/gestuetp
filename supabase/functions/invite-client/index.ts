@@ -71,6 +71,13 @@ Deno.serve(async (req) => {
       )
     }
 
+    if (!cabinetClient.client_org_id) {
+      return new Response(
+        JSON.stringify({ error: 'Client non initialisé (organisation manquante). Recréez le client.' }),
+        { status: 409, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      )
+    }
+
     // URL d'onboarding : domaine marque blanche du cabinet si actif, sinon générique.
     const siteUrl = await resolveCabinetSiteUrl(admin, cabinetClient.cabinet_id)
 
@@ -195,7 +202,7 @@ Deno.serve(async (req) => {
             phone: phone ?? null,
             job_title: job_title ?? null,
             role: 'client',
-            client_org_id: cabinet_client_id,
+            client_org_id: cabinetClient.client_org_id, // organizations.id depuis 00219, pas l'id de la fiche
           })
           .select('id')
           .single()
