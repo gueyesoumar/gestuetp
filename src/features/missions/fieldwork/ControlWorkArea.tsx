@@ -61,7 +61,8 @@ export function ControlWorkArea({ assessment, clientName, mode, guidedStep, auto
   const { snippets: interviewNotes } = useInterviewNotesForControl(assessment.mission_id, assessment.control.code)
 
   const isSubmittedOrAbove = assessment.status === 'submitted' || assessment.status === 'in_review' || assessment.status === 'approved'
-  const readOnly = isSubmittedOrAbove
+  // Un relecteur ne modifie pas les travaux d'un autre, même rejetés : la base le refuse (00383).
+  const readOnly = isSubmittedOrAbove || isReviewer
   const canReview = isReviewer && isSubmittedOrAbove && assessment.status !== 'approved'
 
   const { documents, uploading: docUploading, uploadError: docUploadError, uploadDocument, deleteDocument } = useMissionDocuments(assessment.mission_id, canReview ? undefined : assessment.control_id)

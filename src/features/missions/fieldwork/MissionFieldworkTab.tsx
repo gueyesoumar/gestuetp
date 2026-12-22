@@ -192,14 +192,17 @@ export function MissionFieldworkTab({ mission, domains, members, assignments, on
 
   const [showShortcutsHelp, setShowShortcutsHelp] = useState(false)
 
+  const canEditSelected = !!selectedAssessment && !isReviewerForSelected
+    && (selectedAssessment.status === 'draft' || selectedAssessment.status === 'rejected')
+
   const triggerSave = useCallback(() => {
-    if (!selectedAssessment) return
+    if (!selectedAssessment || !canEditSelected) return
     void state.saveAssessment(selectedAssessment.id, {
       evidence_notes: selectedAssessment.evidence_notes ?? '',
       observations: selectedAssessment.observations ?? '',
       conformity_level: selectedAssessment.conformity_level ?? null,
     })
-  }, [selectedAssessment, state])
+  }, [selectedAssessment, canEditSelected, state])
 
   const triggerSubmit = useCallback(() => {
     if (!selectedAssessment) return
