@@ -2,6 +2,8 @@
 -- Restaure get_reprise_candidates dans sa version L1 (00375). Les missions déjà créées
 -- en reprise inter-référentiels gardent leur lien et leurs preuves copiées.
 
+drop function if exists public.get_reprise_progress(uuid);
+drop function if exists public.reprise_decisions(uuid);
 drop function if exists public.get_reprise_baseline(uuid, uuid);
 drop function if exists public.get_reprise_source(uuid);
 drop function if exists public.get_reprise_candidates(uuid, uuid);
@@ -37,7 +39,7 @@ begin
   select
     m.id,
     m.name,
-    m.updated_at,
+    m.closed_at,
     nullif(trim(coalesce(u.first_name, '') || ' ' || coalesce(u.last_name, '')), ''),
     (select count(*)::integer from public.control_assessments ca
       where ca.mission_id = m.id and ca.conformity_level is not null),
@@ -45,7 +47,7 @@ begin
       where d.mission_id = m.id
         and (d.assessment_id is not null or d.control_id is not null
              or d.evidence_item_id is not null or d.description like '[CADRAGE:%')),
-    m.updated_at >= now() - make_interval(months => coalesce(v_max, 12))
+    m.closed_at >= now() - make_interval(months => coalesce(v_max, 12))
   from public.missions m
   left join public.users u on u.id = m.lead_auditor_id
   where m.cabinet_id = v_org
@@ -54,7 +56,7 @@ begin
     and m.status = 'closure'
     and m.is_active
     and not m.is_demo
-  order by m.updated_at desc
+  order by m.closed_at desc
   limit 5;
 end;
 $$;

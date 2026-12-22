@@ -52,7 +52,7 @@ begin
 
   return query
   with past as (
-    select m.id, m.name, m.framework_id, m.updated_at, m.lead_auditor_id
+    select m.id, m.name, m.framework_id, m.closed_at, m.lead_auditor_id
     from public.missions m
     where m.cabinet_id = v_org
       and m.client_id = p_client_org_id
@@ -93,21 +93,21 @@ begin
   ranked as (
     select s.*, row_number() over (
       partition by (s.framework_id = p_framework_id)
-      order by case when s.framework_id = p_framework_id then 0 else -s.linked end, s.updated_at desc
+      order by case when s.framework_id = p_framework_id then 0 else -s.linked end, s.closed_at desc
     ) as rn
     from scored s
     where s.framework_id = p_framework_id or s.linked > 0
   )
   select
-    r.id, r.name, r.framework_id, f.name, r.framework_id = p_framework_id, r.updated_at,
+    r.id, r.name, r.framework_id, f.name, r.framework_id = p_framework_id, r.closed_at,
     nullif(trim(coalesce(u.first_name, '') || ' ' || coalesce(u.last_name, '')), ''),
     r.rated, r.evidence, r.linked,
-    r.updated_at >= now() - make_interval(months => coalesce(v_max, 12))
+    r.closed_at >= now() - make_interval(months => coalesce(v_max, 12))
   from ranked r
   join public.frameworks f on f.id = r.framework_id
   left join public.users u on u.id = r.lead_auditor_id
   where r.rn <= 5
-  order by r.framework_id = p_framework_id desc, r.linked desc, r.updated_at desc;
+  order by r.framework_id = p_framework_id desc, r.linked desc, r.closed_at desc;
 end;
 $$;
 
@@ -134,7 +134,7 @@ stable
 security definer
 set search_path = public
 as $$
-  select src.id, src.name, f.name, src.framework_id = m.framework_id, src.updated_at, m.reprise_mode
+  select src.id, src.name, f.name, src.framework_id = m.framework_id, src.closed_at, m.reprise_mode
   from public.missions m
   join public.missions src on src.id = m.review_of_mission_id and src.cabinet_id = m.cabinet_id
   join public.frameworks f on f.id = src.framework_id
@@ -210,6 +210,68 @@ comment on function public.get_reprise_baseline(uuid, uuid) is
 
 revoke all on function public.get_reprise_baseline(uuid, uuid) from public, anon;
 grant execute on function public.get_reprise_baseline(uuid, uuid) to authenticated;
+
+-- ---------------------------------------------------------------------------
+-- 4. Avancement de la reprise
+-- ---------------------------------------------------------------------------
+-- Seuls comptent les contrôles qui ont une évaluation précédente à confirmer, c'est-à-dire
+-- ceux pour lesquels get_reprise_baseline renvoie quelque chose : les autres n'ont rien
+-- à trancher. Fonction interne (non exposée), partagée avec get_entity_compliance (00378).
+create or replace function public.reprise_decisions(p_mission_id uuid)
+returns table (control_id uuid, review_delta text)
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select ca.control_id, ca.review_delta
+  from public.missions m
+  join public.missions src on src.id = m.review_of_mission_id and src.cabinet_id = m.cabinet_id
+  join public.control_assessments ca on ca.mission_id = m.id
+  where m.id = p_mission_id
+    and coalesce(m.reprise_mode, 'full') = 'full'
+    and (
+      exists (
+        select 1 from public.control_assessments prev
+        where prev.mission_id = src.id and prev.control_id = ca.control_id)
+      or exists (
+        select 1 from public.control_mappings cm
+        join public.control_assessments prev
+          on prev.mission_id = src.id and prev.control_id = cm.target_control_id
+        where cm.source_control_id = ca.control_id and cm.relationship in ('equivalent', 'partial'))
+      or exists (
+        select 1 from public.control_mappings cm
+        join public.control_assessments prev
+          on prev.mission_id = src.id and prev.control_id = cm.source_control_id
+        where cm.target_control_id = ca.control_id and cm.relationship in ('equivalent', 'partial'))
+    );
+$$;
+
+comment on function public.reprise_decisions(uuid) is
+  'Interne : contrôles de la mission ayant une évaluation précédente à confirmer, avec la décision prise. Sans contrôle d''accès : ne jamais exposer.';
+
+revoke all on function public.reprise_decisions(uuid) from public, anon, authenticated;
+
+create or replace function public.get_reprise_progress(p_mission_id uuid)
+returns table (unchanged integer, modified integer, pending integer)
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select
+    count(*) filter (where d.review_delta = 'unchanged')::integer,
+    count(*) filter (where d.review_delta = 'modified')::integer,
+    count(*) filter (where d.review_delta is null)::integer
+  from public.reprise_decisions(p_mission_id) d
+  where p_mission_id in (select public.get_my_mission_ids());
+$$;
+
+comment on function public.get_reprise_progress(uuid) is
+  'Avancement de la reprise (décomptes seulement), pour les membres de la mission uniquement.';
+
+revoke all on function public.get_reprise_progress(uuid) from public, anon;
+grant execute on function public.get_reprise_progress(uuid) to authenticated;
 
 -- create-mission (service_role) lit les correspondances via la RPC de 00374.
 grant execute on function public.get_control_mappings_among(uuid[]) to service_role;

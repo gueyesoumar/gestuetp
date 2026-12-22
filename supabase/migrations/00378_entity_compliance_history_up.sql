@@ -34,7 +34,8 @@ grant execute on function public.can_view_entity_history() to authenticated;
 -- 1. Missions de l'entité, par référentiel
 -- ---------------------------------------------------------------------------
 -- score : moyenne pondérée c=100, lc=75, pc=50, nc=0 (n/a exclu), comme close-mission.
--- reprise_pending : contrôles d'une reprise avec cotations encore non tranchés.
+-- reprise_pending : contrôles ayant une évaluation précédente, encore non tranchés
+-- (reprise_decisions, 00376 ; même calcul que le bandeau de la mission).
 create or replace function public.get_entity_compliance(p_client_org_id uuid)
 returns table (
   mission_id uuid,
@@ -69,25 +70,29 @@ begin
   return query
   select
     m.id, m.name, m.framework_id, f.name, m.status::text, m.start_date,
-    case when m.status = 'closure' then m.updated_at end,
+    case when m.status = 'closure' then m.closed_at end,
     sc.score, sc.rated,
     src.name, m.reprise_mode,
-    case when m.reprise_mode = 'full' then sc.confirmed end,
-    case when m.reprise_mode = 'full' then sc.pending end,
+    case when m.reprise_mode = 'full' then rp.confirmed end,
+    case when m.reprise_mode = 'full' then rp.pending end,
     case when m.status = 'closure' and m.is_active
-         then (m.updated_at + make_interval(months => coalesce(v_max, 12)))::date end
+         then (m.closed_at + make_interval(months => coalesce(v_max, 12)))::date end
   from public.missions m
   join public.frameworks f on f.id = m.framework_id
   left join public.missions src on src.id = m.review_of_mission_id and src.cabinet_id = m.cabinet_id
   cross join lateral (
     select
       round(avg(case ca.conformity_level when 'c' then 100 when 'lc' then 75 when 'pc' then 50 when 'nc' then 0 end))::integer as score,
-      count(*) filter (where ca.conformity_level is not null)::integer as rated,
-      count(*) filter (where ca.review_delta is not null)::integer as confirmed,
-      count(*) filter (where ca.review_delta is null)::integer as pending
+      count(*) filter (where ca.conformity_level is not null)::integer as rated
     from public.control_assessments ca
     where ca.mission_id = m.id
   ) sc
+  cross join lateral (
+    select
+      count(*) filter (where d.review_delta is not null)::integer as confirmed,
+      count(*) filter (where d.review_delta is null)::integer as pending
+    from public.reprise_decisions(m.id) d
+  ) rp
   where m.cabinet_id = v_org
     and m.client_id = p_client_org_id
     and not m.is_demo

@@ -36,7 +36,7 @@ begin
 
   return query
   with past as (
-    select m.id, m.name, m.framework_id, m.updated_at, m.lead_auditor_id
+    select m.id, m.name, m.framework_id, m.closed_at, m.lead_auditor_id
     from public.missions m
     where m.cabinet_id = v_org
       and m.client_id = p_client_org_id
@@ -77,21 +77,21 @@ begin
   ranked as (
     select s.*, row_number() over (
       partition by (s.framework_id = p_framework_id)
-      order by case when s.framework_id = p_framework_id then 0 else -s.linked end, s.updated_at desc
+      order by case when s.framework_id = p_framework_id then 0 else -s.linked end, s.closed_at desc
     ) as rn
     from scored s
     where s.framework_id = p_framework_id or s.linked > 0
   )
   select
-    r.id, r.name, r.framework_id, f.name, r.framework_id = p_framework_id, r.updated_at,
+    r.id, r.name, r.framework_id, f.name, r.framework_id = p_framework_id, r.closed_at,
     nullif(trim(coalesce(u.first_name, '') || ' ' || coalesce(u.last_name, '')), ''),
     r.rated, r.evidence, r.linked,
-    r.updated_at >= now() - make_interval(months => coalesce(v_max, 12))
+    r.closed_at >= now() - make_interval(months => coalesce(v_max, 12))
   from ranked r
   join public.frameworks f on f.id = r.framework_id
   left join public.users u on u.id = r.lead_auditor_id
   where r.rn <= 5
-  order by r.framework_id = p_framework_id desc, r.linked desc, r.updated_at desc;
+  order by r.framework_id = p_framework_id desc, r.linked desc, r.closed_at desc;
 end;
 $$;
 

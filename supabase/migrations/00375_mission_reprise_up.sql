@@ -22,10 +22,60 @@ alter table public.missions
 comment on column public.missions.reprise_mode is
   'Reprise de la mission review_of_mission_id (L1) : full (cotations à confirmer + preuves) / evidence (preuves seules). NULL = aucune reprise.';
 
+-- 1 bis. Date de clôture (updated_at change à chaque modification : inutilisable pour
+-- mesurer l'ancienneté d'une mission).
+alter table public.missions
+  add column if not exists closed_at timestamptz;
+
+comment on column public.missions.closed_at is
+  'Date de clôture, posée par trg_missions_closed_at au passage à closure, vidée à la réouverture. Toute valeur fournie par l''appelant est ignorée.';
+
+-- Reprise de l'existant sans déclencher les triggers : ni updated_at modifié, ni fausse
+-- entrée « mission modifiée » dans la piste d'audit.
+alter table public.missions disable trigger trg_missions_updated_at;
+alter table public.missions disable trigger trg_activity_missions;
+
 -- Les revues périodiques déjà lancées (n°18) sont des reprises complètes.
 update public.missions
 set reprise_mode = 'full'
 where review_of_mission_id is not null and reprise_mode is null;
+
+-- Clôture tracée dans la piste d'audit (la plus récente) ; à défaut, dernière modification.
+update public.missions m
+set closed_at = coalesce(
+  (select max(al.occurred_at) from public.activity_log al
+    where al.target_type = 'mission' and al.target_id = m.id and al.action = 'mission.closed'),
+  m.updated_at)
+where m.status = 'closure' and m.closed_at is null;
+
+alter table public.missions enable trigger trg_missions_updated_at;
+alter table public.missions enable trigger trg_activity_missions;
+
+create or replace function public.set_mission_closed_at()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  if new.status is distinct from 'closure' then
+    new.closed_at := null;
+  elsif tg_op = 'INSERT' then
+    new.closed_at := now();
+  elsif old.status is distinct from 'closure' then
+    new.closed_at := now();
+  else
+    new.closed_at := old.closed_at;
+  end if;
+  return new;
+end;
+$$;
+
+comment on function public.set_mission_closed_at() is
+  'Seule source de missions.closed_at : l''ancienneté d''une mission reprise ne peut pas être falsifiée par le client.';
+
+create trigger trg_missions_closed_at
+  before insert or update on public.missions
+  for each row execute function public.set_mission_closed_at();
 
 comment on column public.missions.review_of_mission_id is
   'Mission précédente reprise par celle-ci (revue périodique n°18 ou reprise L1, voir reprise_mode). NULL = mission ordinaire.';
@@ -85,7 +135,7 @@ begin
   select
     m.id,
     m.name,
-    m.updated_at,
+    m.closed_at,
     nullif(trim(coalesce(u.first_name, '') || ' ' || coalesce(u.last_name, '')), ''),
     (select count(*)::integer from public.control_assessments ca
       where ca.mission_id = m.id and ca.conformity_level is not null),
@@ -93,7 +143,7 @@ begin
       where d.mission_id = m.id
         and (d.assessment_id is not null or d.control_id is not null
              or d.evidence_item_id is not null or d.description like '[CADRAGE:%')),
-    m.updated_at >= now() - make_interval(months => coalesce(v_max, 12))
+    m.closed_at >= now() - make_interval(months => coalesce(v_max, 12))
   from public.missions m
   left join public.users u on u.id = m.lead_auditor_id
   where m.cabinet_id = v_org
@@ -102,7 +152,7 @@ begin
     and m.status = 'closure'
     and m.is_active
     and not m.is_demo
-  order by m.updated_at desc
+  order by m.closed_at desc
   limit 5;
 end;
 $$;
