@@ -2,6 +2,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { logActivity } from '../_shared/audit-log.ts'
 import { hasCabinetPerm } from '../_shared/cabinet-permissions.ts'
+import { isOrgShared } from '../_shared/org-links.ts'
 
 // P1b (RFC 0007) - mise à jour d'un client.
 // Écrit la fiche cabinet_clients (miroir lu jusqu'à P1c) ET le profil d'engagement
@@ -110,6 +111,31 @@ Deno.serve(async (req) => {
       if (k in body) orgUpdate[col] = body[k]
     }
     if (Object.keys(orgUpdate).length > 0 && fiche.client_org_id) {
+      // Le formulaire renvoie toute l'identité : ne retenir que ce qui change vraiment.
+      const { data: node, error: nodeErr } = await supabaseAdmin
+        .from('organizations').select(Object.values(NODE_IDENTITY_MAP).join(', '))
+        .eq('id', fiche.client_org_id).single()
+      if (nodeErr || !node) {
+        console.error('update-client node:', nodeErr?.message)
+        return new Response(
+          JSON.stringify({ error: 'Impossible de mettre à jour le client.' }),
+          { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+        )
+      }
+      // Colonnes construites dynamiquement : le client ne peut pas en déduire le type.
+      const current = node as unknown as Record<string, unknown>
+      for (const col of Object.keys(orgUpdate)) {
+        if ((orgUpdate[col] || null) === (current[col] || null)) delete orgUpdate[col]
+      }
+    }
+    if (Object.keys(orgUpdate).length > 0 && fiche.client_org_id) {
+      // Une identité partagée ne se modifie pas depuis la fiche d'un seul cabinet.
+      if (await isOrgShared(supabaseAdmin, fiche.client_org_id, callerProfile.organization_id)) {
+        return new Response(
+          JSON.stringify({ error: "L'identité de ce client (nom, coordonnées, logo) ne peut pas être modifiée depuis cette fiche. Rétablissez ces champs pour enregistrer le reste, ou contactez le support." }),
+          { status: 409, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+        )
+      }
       const { error: orgErr } = await supabaseAdmin
         .from('organizations').update(orgUpdate).eq('id', fiche.client_org_id)
       if (orgErr) {
