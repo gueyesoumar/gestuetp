@@ -11,6 +11,9 @@ const PERMISSION_KEYS: { key: keyof PlatformRolePermissions; label: string }[] =
   { key: 'can_manage_clients', label: 'Gérer les clients du cabinet' },
   { key: 'can_edit_organization', label: 'Modifier les paramètres du cabinet' },
   { key: 'can_manage_roles', label: 'Gérer les rôles et leurs permissions' },
+  { key: 'can_manage_risks', label: 'Gérer les risques (registre, actifs, traitement, revues)' },
+  { key: 'can_manage_policies', label: 'Rédiger et modifier les politiques' },
+  { key: 'can_approve_policies', label: 'Approuver les politiques et attester leur application' },
 ]
 
 const GROUP_PERMISSION_KEYS: { key: keyof PlatformRolePermissions; label: string; description: string }[] = [

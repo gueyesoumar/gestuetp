@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Sparkles } from 'lucide-react'
+import { useCabinetPermissions } from '../../hooks/useCabinetPermissions'
 import { useRiskRegister } from './useRiskRegister'
 import { useRiskCriteria } from './useRiskCriteria'
 import { useScenarioControls } from './useScenarioControls'
@@ -25,6 +26,7 @@ export function RiskSimulatorPage(): JSX.Element {
   const consolidated = supervises && scope === 'all'
   const reg = useRiskRegister()
   const crit = useRiskCriteria()
+  const { canManageRisks } = useCabinetPermissions()
   const toast = useToast()
   const [selected, setSelected] = useState('')
 
@@ -76,7 +78,7 @@ export function RiskSimulatorPage(): JSX.Element {
               {reg.scenarios.map((s) => <option key={s.id} value={s.id}>{s.title}</option>)}
             </select>
           </div>
-          {scenario && <SimulatorPanel scenario={scenario} base={base} bump={inc.bump} threshold={crit.acceptanceThreshold} commitLabel="Ajouter au plan" busyLabel="Ajout..." onCommit={commit} />}
+          {scenario && <SimulatorPanel scenario={scenario} base={base} bump={inc.bump} threshold={crit.acceptanceThreshold} commitLabel="Ajouter au plan" busyLabel="Ajout..." canCommit={canManageRisks} onCommit={commit} />}
         </>
       )}
     </div>

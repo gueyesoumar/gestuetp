@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { LayoutGrid, Check, Sparkles } from 'lucide-react'
 import { usePolicyCoverage, type RequiredPolicy } from './usePolicyCoverage'
 import { usePolicyRegister } from './usePolicyRegister'
+import { useCabinetPermissions } from '../../hooks/useCabinetPermissions'
 import { PolicyCreateModal } from './PolicyCreateModal'
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner'
 import { EmptyState } from '../../components/ui/EmptyState'
@@ -9,6 +10,7 @@ import { EmptyState } from '../../components/ui/EmptyState'
 export function PolicyCoveragePage(): JSX.Element {
   const cov = usePolicyCoverage()
   const { createPolicy } = usePolicyRegister()
+  const { canManagePolicies } = useCabinetPermissions()
   const [gap, setGap] = useState<RequiredPolicy | null>(null)
 
   return (
@@ -54,7 +56,7 @@ export function PolicyCoveragePage(): JSX.Element {
                         <div className="text-[13px] font-semibold text-gray-900">{r.name}</div>
                         <div className="text-[11px] text-gray-400 font-mono mt-0.5">{r.controlCode}</div>
                       </div>
-                      {!r.covered && (
+                      {!r.covered && canManagePolicies && (
                         <button onClick={() => setGap(r)} className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#6D5AE6] hover:brightness-110 shrink-0">
                           <Sparkles size={12} /> Rédiger
                         </button>

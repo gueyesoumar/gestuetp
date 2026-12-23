@@ -8,7 +8,7 @@ const EFF_COLOR: Record<PolicyEffectivenessStatus, string> = { applied: '#2E9E6B
 const effLabel = (v: string): string => POLICY_EFFECTIVENESS_STATUS.find((s) => s.value === v)?.label ?? v
 const fmt = (iso: string | null): string => iso ? new Date(iso).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' }) : '-'
 
-export function PolicyAttestations({ policy, versionId, onChanged }: { policy: Policy; versionId: string | null; onChanged: () => void }): JSX.Element {
+export function PolicyAttestations({ policy, versionId, canAttest, onChanged }: { policy: Policy; versionId: string | null; canAttest: boolean; onChanged: () => void }): JSX.Element {
   const att = usePolicyAttestations(policy.id, versionId)
   const [status, setStatus] = useState<PolicyEffectivenessStatus>('applied')
   const [note, setNote] = useState('')
@@ -18,8 +18,9 @@ export function PolicyAttestations({ policy, versionId, onChanged }: { policy: P
 
   const submit = async (): Promise<void> => {
     setBusy(true)
-    await att.attestEffective({ status, note, file, reviewMonths: policy.review_period_months })
-    setBusy(false); setNote(''); setFile(null); onChanged()
+    const ok = await att.attestEffective({ status, note, file, reviewMonths: policy.review_period_months })
+    setBusy(false)
+    if (ok) { setNote(''); setFile(null); onChanged() }
   }
 
   return (
@@ -49,6 +50,7 @@ export function PolicyAttestations({ policy, versionId, onChanged }: { policy: P
           </div>
         ) : <p className="text-[12px] text-gray-400 mb-2">Non encore attestée.</p>}
 
+        {canAttest ? (<>
         <select value={status} onChange={(e) => setStatus(e.target.value as PolicyEffectivenessStatus)}
           className="w-full text-[12px] border border-gray-300 rounded-lg px-2 py-1.5 mb-2">
           {POLICY_EFFECTIVENESS_STATUS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
@@ -62,6 +64,7 @@ export function PolicyAttestations({ policy, versionId, onChanged }: { policy: P
           <ShieldCheck size={14} /> {busy ? 'Attestation...' : "Attester l'application"}
         </button>
         <p className="text-[10px] text-gray-400 mt-2 leading-snug">« Appliquée » fait passer la politique en <b>preuve forte</b> pour les contrôles liés.</p>
+        </>) : <p className="text-[11px] text-gray-400">Seule une personne habilitée à approuver les politiques atteste leur application.</p>}
       </div>
     </div>
   )

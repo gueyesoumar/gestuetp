@@ -3,6 +3,8 @@ import { Plus, Trash2, FileText } from 'lucide-react'
 import { usePolicyRegister } from './usePolicyRegister'
 import { PolicyCreateModal } from './PolicyCreateModal'
 import { PolicyDetailDrawer } from './PolicyDetailDrawer'
+import { allowedPolicyStatuses } from './policyTransitions'
+import { useCabinetPermissions } from '../../hooks/useCabinetPermissions'
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { ErrorAlert } from '../../components/ui/ErrorAlert'
@@ -15,6 +17,7 @@ const provLabel = (v: string): string => POLICY_PROVENANCE.find((p) => p.value =
 
 export function PolicyBoardPage(): JSX.Element {
   const reg = usePolicyRegister()
+  const { canManagePolicies, canApprovePolicies } = useCabinetPermissions()
   const [modal, setModal] = useState(false)
   const [detail, setDetail] = useState<Policy | null>(null)
 
@@ -28,13 +31,13 @@ export function PolicyBoardPage(): JSX.Element {
           <h1 className="text-xl font-semibold text-gray-900 flex items-center gap-2"><FileText size={20} className="text-[#6D5AE6]" /> Registre des politiques</h1>
           <p className="mt-1 text-[13px] text-gray-500">Chaque politique suit son cycle de vie : brouillon → publiée → révision → retirée.</p>
         </div>
-        <button onClick={() => setModal(true)} className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-semibold text-white bg-[#6D5AE6] rounded-lg hover:brightness-110">
+        {canManagePolicies && <button onClick={() => setModal(true)} className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-semibold text-white bg-[#6D5AE6] rounded-lg hover:brightness-110">
           <Plus size={16} /> Nouvelle politique
-        </button>
+        </button>}
       </div>
 
       {reg.policies.length === 0 ? (
-        <EmptyState title="Aucune politique" description="Créez votre première politique avec le bouton ci-dessus." />
+        <EmptyState title="Aucune politique" description={canManagePolicies ? 'Créez votre première politique avec le bouton ci-dessus.' : 'Votre rôle permet de consulter les politiques, pas d\'en créer.'} />
       ) : (
         <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
           {POLICY_STATUS.map((col) => {
@@ -45,7 +48,7 @@ export function PolicyBoardPage(): JSX.Element {
                   {col.label}<span className="ml-auto bg-white border border-gray-200 rounded-full px-1.5 text-gray-500">{items.length}</span>
                 </h5>
                 <div className="space-y-2">
-                  {items.map((p) => <PolicyCard key={p.id} policy={p} onOpen={setDetail} onSetStatus={reg.setStatus} onDelete={reg.deletePolicy} />)}
+                  {items.map((p) => <PolicyCard key={p.id} policy={p} canManage={canManagePolicies} canApprove={canApprovePolicies} onOpen={setDetail} onSetStatus={reg.setStatus} onDelete={reg.deletePolicy} />)}
                 </div>
               </div>
             )
@@ -59,13 +62,16 @@ export function PolicyBoardPage(): JSX.Element {
   )
 }
 
-function PolicyCard({ policy, onOpen, onSetStatus, onDelete }: {
+function PolicyCard({ policy, canManage, canApprove, onOpen, onSetStatus, onDelete }: {
   policy: Policy
+  canManage: boolean
+  canApprove: boolean
   onOpen: (p: Policy) => void
   onSetStatus: (id: string, status: PolicyStatus) => Promise<void>
   onDelete: (id: string) => Promise<void>
 }): JSX.Element {
   const dimColor = policy.dimension ? SCORE_DIMENSION_COLORS[policy.dimension] : '#94A3B8'
+  const statuses = allowedPolicyStatuses(policy.status, canManage, canApprove)
   const sealed = policy.status === 'approved' || policy.status === 'published'
   return (
     <div className="bg-white border border-gray-200 rounded-xl p-3 shadow-sm">
@@ -76,11 +82,11 @@ function PolicyCard({ policy, onOpen, onSetStatus, onDelete }: {
         {sealed && <span className="text-[10px] text-[#B8891F]" title="Approuvée / scellée">⬤</span>}
       </div>
       <div className="flex items-center gap-1.5 mt-2.5">
-        <select value={policy.status} onChange={(e) => void onSetStatus(policy.id, e.target.value as PolicyStatus)}
+        <select value={policy.status} disabled={statuses.length < 2} onChange={(e) => void onSetStatus(policy.id, e.target.value as PolicyStatus)}
           className="flex-1 text-[11px] border border-gray-200 rounded-md px-1.5 py-1 text-gray-600 bg-white">
-          {POLICY_STATUS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+          {POLICY_STATUS.filter((s) => statuses.includes(s.value as PolicyStatus)).map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
         </select>
-        <button onClick={() => void onDelete(policy.id)} className="text-gray-300 hover:text-red-500" aria-label="Supprimer"><Trash2 size={13} /></button>
+        {canManage && <button onClick={() => void onDelete(policy.id)} className="text-gray-300 hover:text-red-500" aria-label="Supprimer"><Trash2 size={13} /></button>}
       </div>
     </div>
   )

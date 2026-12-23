@@ -74,12 +74,9 @@ export function useRiskAcceptance(scenarioId: string | null): UseRiskAcceptanceR
   const revoke = useCallback(async (id: string): Promise<void> => {
     const { error: e } = await supabase.from('risk_acceptances').update({ status: 'revoked' } as never).eq('id', id)
     if (e) { console.error('[revoke acceptance]', e.message); return }
-    if (scenarioId) {
-      await supabase.from('risk_scenarios').update({ lifecycle_status: 'reopened' } as never)
-        .eq('id', scenarioId).eq('lifecycle_status', 'residual_accepted')
-    }
+    // La base rouvre le risque (migration 00385).
     refresh()
-  }, [scenarioId, refresh])
+  }, [refresh])
 
   return { acceptance, loading, error, accept, revoke, refresh }
 }

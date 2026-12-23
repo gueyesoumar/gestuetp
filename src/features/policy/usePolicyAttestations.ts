@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../hooks/useAuth'
+import { useToast } from '../../hooks/useToast'
+import { writeErrorMessage } from '../../lib/writeError'
 import type { PolicyEffectivenessAttestation, PolicyEffectivenessStatus } from '../../types/database.types'
 
 interface AttestInput { status: PolicyEffectivenessStatus; note: string; file: File | null; reviewMonths: number }
@@ -14,9 +16,10 @@ export function usePolicyAttestations(policyId: string, versionId: string | null
   applied: boolean
   loading: boolean
   acknowledge: () => Promise<void>
-  attestEffective: (input: AttestInput) => Promise<void>
+  attestEffective: (input: AttestInput) => Promise<boolean>
 } {
   const { profile } = useAuth()
+  const toast = useToast()
   const orgId = profile?.organization_id
   const [acked, setAcked] = useState(false)
   const [ackCount, setAckCount] = useState(0)
@@ -59,14 +62,19 @@ export function usePolicyAttestations(policyId: string, versionId: string | null
     setKey((k) => k + 1)
   }, [orgId, policyId, versionId, profile?.id])
 
-  const attestEffective = useCallback(async (input: AttestInput): Promise<void> => {
-    if (!orgId) return
+  const attestEffective = useCallback(async (input: AttestInput): Promise<boolean> => {
+    if (!orgId) return false
     let evidence_path: string | null = null
     if (input.file) {
       const safe = input.file.name.replace(/[^\w.-]+/g, '_')
       const path = `${orgId}/${policyId}/att_${Date.now()}_${safe}`
       const { error: upErr } = await supabase.storage.from('policy-documents').upload(path, input.file)
-      if (upErr) { console.error('[attest upload]', upErr.message) } else { evidence_path = path }
+      if (upErr) {
+        console.error('[attest upload]', upErr.message)
+        toast.error('Attestation non enregistrée : le dépôt de la preuve a échoué.')
+        return false
+      }
+      evidence_path = path
     }
     const next = new Date()
     next.setMonth(next.getMonth() + input.reviewMonths)
@@ -75,10 +83,16 @@ export function usePolicyAttestations(policyId: string, versionId: string | null
       organization_id: orgId, policy_id: policyId, policy_version_id: versionId, attested_by: profile?.id,
       status: input.status, evidence_note: input.note || null, evidence_path, next_due: nextDue,
     } as never)
-    if (error) { console.error('[attestEffective]', error.message); return }
-    await supabase.from('policies').update({ next_review_at: nextDue } as never).eq('id', policyId)
+    if (error) {
+      console.error('[attestEffective]', error.message)
+      toast.error(writeErrorMessage(error))
+      return false
+    }
+    const { error: dueErr } = await supabase.from('policies').update({ next_review_at: nextDue } as never).eq('id', policyId)
+    if (dueErr) console.error('[attestEffective next_review_at]', dueErr.message)
     setKey((k) => k + 1)
-  }, [orgId, policyId, versionId, profile?.id])
+    return true
+  }, [orgId, policyId, versionId, profile?.id, toast])
 
   const applied = latestEffective?.status === 'applied'
   return { acked, ackCount, eligible, latestEffective, applied, loading, acknowledge, attestEffective }

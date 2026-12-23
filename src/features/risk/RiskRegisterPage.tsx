@@ -6,6 +6,7 @@ import { useToast } from '../../hooks/useToast'
 import { useRiskRegister, type ScenarioRow, type NewScenario } from './useRiskRegister'
 import { useRiskCriteria } from './useRiskCriteria'
 import { useSoA } from './useSoA'
+import { useCabinetPermissions } from '../../hooks/useCabinetPermissions'
 import { useSupervisedPortfolio } from './useSupervisedPortfolio'
 import { useEdition } from '../edition/EditionContext'
 import { useVocab } from '../edition/useVocab'
@@ -28,6 +29,7 @@ const kindLabel = (v: string): string => RISK_CONTROL_LINK_KINDS.find((k) => k.v
 export function RiskRegisterPage(): JSX.Element {
   const reg = useRiskRegister()
   const crit = useRiskCriteria()
+  const { canManageRisks } = useCabinetPermissions()
   const soa = useSoA()
   const { hasCapability } = useEdition()
   const vocab = useVocab()
@@ -93,7 +95,7 @@ export function RiskRegisterPage(): JSX.Element {
               <button onClick={exportSoA} disabled={soa.rows.length === 0} className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-semibold text-gray-700 border border-gray-200 rounded-lg hover:bg-gray-50 disabled:opacity-50"><Download size={15} /> SoA</button>
             </>
           )}
-          <button onClick={() => setModal(true)} disabled={consolidated && orgOptions.length === 0} className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-semibold text-white bg-forest-700 rounded-lg hover:bg-forest-900 disabled:opacity-50"><Plus size={16} /> Nouveau risque</button>
+          <button onClick={() => setModal(true)} disabled={consolidated ? orgOptions.length === 0 : !canManageRisks} title={!consolidated && !canManageRisks ? 'Votre rôle ne permet pas de créer un risque' : undefined} className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-semibold text-white bg-forest-700 rounded-lg hover:bg-forest-900 disabled:opacity-50"><Plus size={16} /> Nouveau risque</button>
         </div>
       </div>
 
@@ -117,11 +119,11 @@ export function RiskRegisterPage(): JSX.Element {
       {consolidated ? (
         <SupervisedRegister key={supRefresh} catalog={reg.catalog} />
       ) : reg.scenarios.length === 0 ? (
-        <EmptyState title="Registre vide" description="Créez votre premier risque avec le bouton ci-dessus." action={<button onClick={() => setModal(true)} className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-semibold text-white bg-forest-700 rounded-lg hover:bg-forest-900"><Plus size={15} /> Nouveau risque</button>} />
+        <EmptyState title="Registre vide" description={canManageRisks ? 'Créez votre premier risque avec le bouton ci-dessus.' : 'Votre rôle permet de consulter les risques, pas d\'en créer.'} action={canManageRisks && <button onClick={() => setModal(true)} className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-semibold text-white bg-forest-700 rounded-lg hover:bg-forest-900"><Plus size={15} /> Nouveau risque</button>} />
       ) : shown.length === 0 ? (
         <EmptyState title="Aucun risque pour ce couple" description={`Aucun scénario avec vraisemblance ${fv} et impact ${fi}.`} />
       ) : (
-        <RiskScenarioTable rows={shown} threshold={crit.acceptanceThreshold} isAboveThreshold={crit.isAboveThreshold} onOpen={setDetail} onDelete={reg.deleteScenario} />
+        <RiskScenarioTable rows={shown} threshold={crit.acceptanceThreshold} isAboveThreshold={crit.isAboveThreshold} onOpen={setDetail} onDelete={canManageRisks ? reg.deleteScenario : undefined} />
       )}
 
       <RiskLegend />
@@ -129,7 +131,7 @@ export function RiskRegisterPage(): JSX.Element {
       {modal && (consolidated
         ? <ScenarioFormModal catalog={reg.catalog} orgs={orgOptions} onClose={() => setModal(false)} onCreate={createSupervised} />
         : <ScenarioFormModal catalog={reg.catalog} assets={reg.assets} onClose={() => setModal(false)} onCreate={reg.createScenario} />)}
-      {detail && <ScenarioDetail scenario={detail} catalog={reg.catalog} onClose={() => setDetail(null)}
+      {detail && <ScenarioDetail scenario={detail} readOnly={!canManageRisks} catalog={reg.catalog} onClose={() => setDetail(null)}
         assets={consolidated ? undefined : reg.assets}
         onSetAsset={consolidated ? undefined : (id, assetId) => {
           void reg.updateScenario(id, { asset_id: assetId }).then((ok) => {
