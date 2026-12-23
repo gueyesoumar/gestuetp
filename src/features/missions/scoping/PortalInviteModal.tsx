@@ -143,10 +143,11 @@ export function PortalInviteModal({ missionId, cabinetId, clientOrgId, prefill, 
   // Modifie le rôle d'un contact déjà invité (update direct, RLS cma_update_team).
   const updatePermission = async (contactId: string, perm: ClientPermission): Promise<void> => {
     setSavingPerm(contactId); setError(null)
-    const { error: upErr } = await supabase
-      .from('client_mission_access').update({ permission: perm }).eq('contact_id', contactId).eq('mission_id', missionId)
+    const { data: updated, error: upErr } = await supabase
+      .from('client_mission_access').update({ permission: perm }).eq('contact_id', contactId).eq('mission_id', missionId).select('contact_id')
     setSavingPerm(null)
     if (upErr) { console.error('[PortalInviteModal] update permission:', upErr.message); setError('Impossible de modifier le rôle.'); return }
+    if ((updated ?? []).length === 0) { setError('Vous n’avez pas le droit de modifier ce rôle sur cette mission.'); return }
     setAccessList((prev) => prev.map((a) => (a.contact_id === contactId ? { ...a, permission: perm } : a)))
   }
 

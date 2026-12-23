@@ -81,16 +81,23 @@ Deno.serve(async (req) => {
     // URL d'onboarding : domaine marque blanche du cabinet si actif, sinon générique.
     const siteUrl = await resolveCabinetSiteUrl(admin, cabinetClient.cabinet_id)
 
-    // Vérifier que la mission appartient au cabinet
+    // Vérifier que la mission appartient au cabinet ET concerne ce client : sinon un contact
+    // d'un client obtiendrait l'accès à la mission d'un autre.
     const { data: mission } = await admin
       .from('missions')
-      .select('id, cabinet_id')
+      .select('id, cabinet_id, client_id')
       .eq('id', mission_id)
       .single()
 
     if (!mission || mission.cabinet_id !== callerProfile.organization_id) {
       return new Response(
         JSON.stringify({ error: 'Mission non trouvée dans votre organisation' }),
+        { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      )
+    }
+    if (mission.client_id !== cabinetClient.client_org_id) {
+      return new Response(
+        JSON.stringify({ error: 'Cette mission ne concerne pas ce client' }),
         { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       )
     }

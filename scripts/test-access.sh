@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests des droits d'accès, sur l'environnement de TEST uniquement (transactions annulées).
-#   bash scripts/test-access.sh             inventaire + cloisonnement
+#   bash scripts/test-access.sh             inventaire + cloisonnement + droits entre collègues
 #   bash scripts/test-access.sh --selftest  vérifie que le test détecte des failles volontaires
 # Prérequis : CLI Supabase connectée (supabase login). Aucun mot de passe de base demandé.
 set -euo pipefail
@@ -33,12 +33,14 @@ fi
 
 run "$DIR/inventory.sql" inventory.csv & p1=$!
 run "$DIR/isolation.sql" isolation.csv & p2=$!
+run "$DIR/colleagues.sql" colleagues.csv & p3=$!
 status=0
 wait "$p1" || status=2
 wait "$p2" || status=2
+wait "$p3" || status=2
 [ "$status" = 0 ] || exit "$status"
-cat inventory.csv isolation.csv
+cat inventory.csv isolation.csv colleagues.csv
 # Un résultat sans ligne « testée » signifie que le test n'a pas tourné : ce n'est pas un succès.
-grep -q '^testée,' isolation.csv && grep -q '^INFO,' inventory.csv || { echo "Résultat incomplet."; exit 2; }
-if grep -qE '^(ÉCHEC|NON TESTÉE)' inventory.csv isolation.csv; then echo "Des écarts sont à traiter."; exit 1; fi
+grep -q '^testée,' isolation.csv && grep -q '^INFO,' inventory.csv && grep -q '^testé,' colleagues.csv || { echo "Résultat incomplet."; exit 2; }
+if grep -qE '^(ÉCHEC|NON TESTÉE)' inventory.csv isolation.csv colleagues.csv; then echo "Des écarts sont à traiter."; exit 1; fi
 echo "Droits d'accès : OK."
