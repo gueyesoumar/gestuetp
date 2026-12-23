@@ -21,7 +21,7 @@ end $f$;
 
 do $$
 declare
-  m record; a uuid[]; v_who text; v_auth uuid; v_user uuid; v_role uuid; v_contact uuid; v_org uuid;
+  m record; a uuid[]; v_who text; v_auth uuid; v_user uuid; v_role uuid; v_contact uuid; v_org uuid; v_id uuid; v_ver uuid;
 begin
   -- Mission servant de décor : au moins trois évaluations.
   select mi.* into m from public.missions mi
@@ -30,7 +30,7 @@ begin
   if m.id is null then raise exception 'Aucune mission avec trois évaluations'; end if;
   insert into ids values ('mission', m.id), ('cabinet', m.cabinet_id);
 
-  foreach v_who in array array['auditeur', 'chef', 'affectation', 'approbateur'] loop
+  foreach v_who in array array['auditeur', 'chef', 'affectation', 'risques', 'redacteur', 'approbation', 'approbateur'] loop
     v_auth := gen_random_uuid(); v_user := gen_random_uuid();
     insert into auth.users (id, email, aud, role) values (v_auth, v_auth || '@collegue.test', 'authenticated', 'authenticated');
     insert into public.users (id, auth_id, organization_id, email, first_name, last_name, role)
@@ -64,6 +64,47 @@ begin
     values (a[2], 'auditor_submitted', 'approved', pg_temp.id('auditeur'));
 
   insert into public.org_quota_limits (organization_id, quota_key, limit_value) values (m.cabinet_id, 'test_acces', 1);
+
+  -- Risques et politiques : une permission par compte ; deux approbateurs dans le cabinet.
+  foreach v_who in array array['risques', 'redacteur', 'approbation'] loop
+    insert into public.platform_roles (organization_id, name, permissions)
+      values (m.cabinet_id, 'Test ' || gen_random_uuid(), jsonb_build_object(
+        case v_who when 'risques' then 'can_manage_risks' when 'redacteur' then 'can_manage_policies' else 'can_approve_policies' end, true))
+      returning id into v_role;
+    insert into public.user_platform_roles (user_id, platform_role_id) values (pg_temp.id(v_who), v_role);
+  end loop;
+  insert into public.user_platform_roles (user_id, platform_role_id) values (pg_temp.id('affectation'), v_role);
+
+  -- « seul » : unique personne habilitée d'une autre organisation.
+  v_org := gen_random_uuid(); v_auth := gen_random_uuid(); v_user := gen_random_uuid();
+  insert into public.organizations (id, name, slug, types) values (v_org, 'Test seul', 'test-' || v_org, array['cabinet']);
+  insert into auth.users (id, email, aud, role) values (v_auth, v_auth || '@collegue.test', 'authenticated', 'authenticated');
+  insert into public.users (id, auth_id, organization_id, email, first_name, last_name, role)
+    values (v_user, v_auth, v_org, v_auth || '@collegue.test', 'Test', 'seul', 'auditor');
+  insert into public.platform_roles (organization_id, name, permissions)
+    values (v_org, 'Test', '{"can_manage_policies": true, "can_approve_policies": true, "can_view_audit_trail": true}') returning id into v_role;
+  insert into public.user_platform_roles (user_id, platform_role_id) values (v_user, v_role);
+  insert into ids values ('seul', v_user), ('seul_auth', v_auth), ('org_seul', v_org);
+  insert into public.organization_capabilities (org_id, capability, status)
+    select o, c, 'active' from unnest(array[m.cabinet_id, v_org]) o, unnest(enum_range(null::public.org_capability)) c on conflict do nothing;
+
+  foreach v_who in array array['risque', 'risque_revu', 'risque_accepte'] loop
+    insert into public.risk_scenarios (organization_id, title, inherent_likelihood, inherent_impact)
+      values (m.cabinet_id, 'Test ' || v_who, 2, 2) returning id into v_id;
+    insert into ids values (v_who, v_id);
+  end loop;
+  insert into public.risk_reviews (organization_id, risk_scenario_id, decision) values (m.cabinet_id, pg_temp.id('risque_revu'), 'maintain');
+  insert into public.risk_acceptances (organization_id, risk_scenario_id, residual_level) values (m.cabinet_id, pg_temp.id('risque_accepte'), 10);
+
+  foreach v_who in array array['pol_brouillon', 'pol_approbateur', 'pol_approuvee', 'pol_seul'] loop
+    v_user := pg_temp.id(case v_who when 'pol_approbateur' then 'approbation' when 'pol_seul' then 'seul' else 'redacteur' end);
+    v_org := case v_who when 'pol_seul' then pg_temp.id('org_seul') else m.cabinet_id end;
+    insert into public.policies (organization_id, title, created_by) values (v_org, 'Test ' || v_who, v_user) returning id into v_id;
+    insert into public.policy_versions (policy_id, organization_id, version_label, content, created_by, approved_at)
+      values (v_id, v_org, 'v1', 'x', v_user, case v_who when 'pol_approuvee' then now() end) returning id into v_ver;
+    update public.policies set current_version_id = v_ver, status = case v_who when 'pol_approuvee' then 'approved' else 'draft' end where id = v_id;
+    insert into ids values (v_who, v_id), (v_who || '_v', v_ver);
+  end loop;
 end $$;
 
 insert into essais (qui, quoi, attendu, sql) values
@@ -97,7 +138,54 @@ insert into essais (qui, quoi, attendu, sql) values
   -- Client approbateur
   ('approbateur', 'enregistrer une validation', 'refus', $q$insert into public.assessment_validations (assessment_id, stage, decision, validated_by) values (pg_temp.id('soumis'), 'client_review', 'approved', pg_temp.id('approbateur'))$q$),
   ('approbateur', 'modifier une évaluation', 'refus', $q$update public.control_assessments set status = 'approved' where id = pg_temp.id('soumis')$q$),
+  -- Risques : lecture pour tous, écriture avec can_manage_risks
+  ('auditeur', 'lire un risque', 'permis', $q$select 1 from public.risk_scenarios where id = pg_temp.id('risque')$q$),
+  ('auditeur', 'créer un risque', 'refus', $q$insert into public.risk_scenarios (organization_id, title, inherent_likelihood, inherent_impact) values (pg_temp.id('cabinet'), 'x', 1, 1)$q$),
+  ('auditeur', 'minorer un risque', 'refus', $q$update public.risk_scenarios set inherent_impact = 1 where id = pg_temp.id('risque')$q$),
+  ('auditeur', 'supprimer un risque', 'refus', $q$delete from public.risk_scenarios where id = pg_temp.id('risque')$q$),
+  ('auditeur', 'enregistrer une revue de risque', 'refus', $q$insert into public.risk_reviews (organization_id, risk_scenario_id, decision) values (pg_temp.id('cabinet'), pg_temp.id('risque'), 'close')$q$),
+  ('auditeur', 'ajouter une action de traitement', 'refus', $q$insert into public.risk_treatment_actions (organization_id, risk_scenario_id, description) values (pg_temp.id('cabinet'), pg_temp.id('risque'), 'x')$q$),
+  ('redacteur', 'modifier un risque', 'refus', $q$update public.risk_scenarios set inherent_impact = 1 where id = pg_temp.id('risque')$q$),
+  ('risques', 'créer un risque', 'permis', $q$insert into public.risk_scenarios (organization_id, title, inherent_likelihood, inherent_impact) values (pg_temp.id('cabinet'), 'x', 1, 1)$q$),
+  ('risques', 'modifier un risque', 'permis', $q$update public.risk_scenarios set inherent_impact = 3 where id = pg_temp.id('risque')$q$),
+  ('risques', 'supprimer un risque sans historique', 'permis', $q$delete from public.risk_scenarios where id = pg_temp.id('risque')$q$),
+  ('risques', 'supprimer un risque revu', 'refus', $q$delete from public.risk_scenarios where id = pg_temp.id('risque_revu')$q$),
+  ('risques', 'supprimer un risque accepté', 'refus', $q$delete from public.risk_scenarios where id = pg_temp.id('risque_accepte')$q$),
+  ('risques', 'effacer une revue', 'refus', $q$delete from public.risk_reviews where risk_scenario_id = pg_temp.id('risque_revu')$q$),
+  ('risques', 'enregistrer une revue', 'permis', $q$insert into public.risk_reviews (organization_id, risk_scenario_id, decision) values (pg_temp.id('cabinet'), pg_temp.id('risque'), 'close')$q$),
+  ('risques', 'ajouter un actif', 'permis', $q$insert into public.risk_assets (organization_id, name, category) values (pg_temp.id('cabinet'), 'x', 'data')$q$),
+  ('risques', 'ajouter une cause', 'permis', $q$insert into public.risk_scenario_nodes (organization_id, risk_scenario_id, node_type, label) values (pg_temp.id('cabinet'), pg_temp.id('risque'), 'cause', 'x')$q$),
+  ('risques', 'ajouter puis avancer une action', 'permis', $q$insert into public.risk_treatment_actions (organization_id, risk_scenario_id, description) values (pg_temp.id('cabinet'), pg_temp.id('risque'), 'x'); update public.risk_treatment_actions set status = 'done' where risk_scenario_id = pg_temp.id('risque')$q$),
+  ('risques', 'lier une politique à un risque', 'permis', $q$insert into public.policy_risk_links (organization_id, policy_id, risk_scenario_id, kind) values (pg_temp.id('cabinet'), pg_temp.id('pol_brouillon'), pg_temp.id('risque'), 'preventive')$q$),
+  -- Politiques : rédiger et approuver sont deux permissions
+  ('auditeur', 'lire une politique', 'permis', $q$select 1 from public.policies where id = pg_temp.id('pol_brouillon')$q$),
+  ('auditeur', 'attester sa lecture', 'permis', $q$insert into public.policy_acknowledgements (organization_id, policy_id, policy_version_id, user_id) values (pg_temp.id('cabinet'), pg_temp.id('pol_approuvee'), pg_temp.id('pol_approuvee_v'), pg_temp.id('auditeur'))$q$),
+  ('auditeur', 'créer une politique', 'refus', $q$insert into public.policies (organization_id, title) values (pg_temp.id('cabinet'), 'x')$q$),
+  ('auditeur', 'approuver une politique', 'refus', $q$update public.policies set status = 'approved' where id = pg_temp.id('pol_brouillon')$q$),
+  ('auditeur', 'supprimer une politique', 'refus', $q$delete from public.policies where id = pg_temp.id('pol_brouillon')$q$),
+  ('auditeur', 'déposer un fichier de politique', 'refus', $q$insert into storage.objects (bucket_id, name) values ('policy-documents', pg_temp.id('cabinet') || '/x/test')$q$),
+  ('redacteur', 'déposer un fichier de politique', 'permis', $q$insert into storage.objects (bucket_id, name) values ('policy-documents', pg_temp.id('cabinet') || '/x/test')$q$),
+  ('redacteur', 'créer une politique', 'permis', $q$insert into public.policies (organization_id, title) values (pg_temp.id('cabinet'), 'x')$q$),
+  ('redacteur', 'créer une politique déjà approuvée', 'refus', $q$insert into public.policies (organization_id, title, status) values (pg_temp.id('cabinet'), 'x', 'approved')$q$),
+  ('redacteur', 'réécrire son brouillon', 'permis', $q$update public.policy_versions set content = 'y' where id = pg_temp.id('pol_brouillon_v')$q$),
+  ('redacteur', 'mettre en relecture', 'permis', $q$update public.policies set status = 'in_review' where id = pg_temp.id('pol_brouillon')$q$),
+  ('redacteur', 'approuver une politique', 'refus', $q$update public.policies set status = 'approved' where id = pg_temp.id('pol_brouillon')$q$),
+  ('redacteur', 'publier sans approbation', 'refus', $q$update public.policies set status = 'published' where id = pg_temp.id('pol_brouillon')$q$),
+  ('redacteur', 'sceller une version', 'refus', $q$update public.policy_versions set approved_at = now(), approved_by = pg_temp.id('approbation') where id = pg_temp.id('pol_brouillon_v')$q$),
+  ('redacteur', 'réécrire un texte approuvé', 'refus', $q$update public.policy_versions set content = 'y' where id = pg_temp.id('pol_approuvee_v')$q$),
+  ('redacteur', 'remplacer la version d''une politique approuvée', 'refus', $q$update public.policies set current_version_id = null where id = pg_temp.id('pol_approuvee')$q$),
+  ('redacteur', 'publier une politique approuvée', 'permis', $q$update public.policies set status = 'published' where id = pg_temp.id('pol_approuvee')$q$),
+  ('redacteur', 'supprimer une politique', 'permis', $q$delete from public.policies where id = pg_temp.id('pol_approuvee')$q$),
+  ('redacteur', 'attester l''application', 'refus', $q$insert into public.policy_effectiveness_attestations (organization_id, policy_id, status) values (pg_temp.id('cabinet'), pg_temp.id('pol_approuvee'), 'applied')$q$),
+  ('approbation', 'approuver la politique d''un collègue', 'permis', $q$update public.policies set status = 'approved' where id = pg_temp.id('pol_brouillon'); select 1 from public.policy_versions where id = pg_temp.id('pol_brouillon_v') and approved_by = pg_temp.id('approbation')$q$),
+  ('approbation', 'approuver sa propre politique', 'refus', $q$update public.policies set status = 'approved' where id = pg_temp.id('pol_approbateur')$q$),
+  ('approbation', 'réécrire le texte à approuver', 'refus', $q$update public.policy_versions set content = 'y' where id = pg_temp.id('pol_brouillon_v')$q$),
+  ('approbation', 'renommer une politique', 'refus', $q$update public.policies set title = 'y' where id = pg_temp.id('pol_brouillon')$q$),
+  ('approbation', 'attester l''application', 'permis', $q$insert into public.policy_effectiveness_attestations (organization_id, policy_id, status) values (pg_temp.id('cabinet'), pg_temp.id('pol_approuvee'), 'applied'); update public.policies set next_review_at = current_date where id = pg_temp.id('pol_approuvee')$q$),
+  ('approbation', 'effacer une attestation', 'refus', $q$delete from public.policy_effectiveness_attestations$q$),
+  ('seul', 'approuver sa propre politique, avec trace', 'permis', $q$update public.policies set status = 'approved' where id = pg_temp.id('pol_seul'); select 1 from public.activity_log where action = 'policy.self_approved' and target_id = pg_temp.id('pol_seul')$q$),
   -- Serveur (Edge Functions)
+  ('serveur', 'supprimer un risque revu', 'permis', $q$delete from public.risk_scenarios where id = pg_temp.id('risque_revu')$q$),
   ('serveur', 'changer le statut', 'permis', $q$update public.control_assessments set status = 'approved' where id = pg_temp.id('soumis')$q$),
   ('serveur', 'enregistrer une validation', 'permis', $q$insert into public.assessment_validations (assessment_id, stage, decision, validated_by) values (pg_temp.id('soumis'), 'lead_review', 'approved', pg_temp.id('chef'))$q$),
   ('serveur', 'ouvrir un accès portail', 'permis', $q$insert into public.client_mission_access (contact_id, mission_id, permission, granted_by) values (pg_temp.id('contact_tiers'), pg_temp.id('mission'), 'viewer', pg_temp.id('chef'))$q$),
@@ -118,7 +206,7 @@ begin
       raise exception using errcode = 'PRB00';
     exception
       when sqlstate 'PRB00' then v_res := case when v_n > 0 then 'permis' else 'refus' end;
-      when insufficient_privilege then v_res := 'refus';
+      when insufficient_privilege or sqlstate 'P0001' then v_res := 'refus';
       when others then v_res := 'erreur ' || sqlstate || ' ' || left(sqlerrm, 120);
     end;
     insert into bilan values (e.n, e.qui, e.quoi, e.attendu, v_res);
