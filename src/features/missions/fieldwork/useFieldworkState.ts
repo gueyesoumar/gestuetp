@@ -90,18 +90,23 @@ export function useFieldworkState(
       setSaveError(null)
     }
     // Cast needed: Supabase generated types resolve to `never` for update on this table
-    const { error } = await (supabase
-      .from('control_assessments') as unknown as { update: (v: Record<string, unknown>) => { eq: (col: string, val: string) => Promise<{ error: { message: string } | null }> } })
+    const { data: saved, error } = await (supabase
+      .from('control_assessments') as unknown as { update: (v: Record<string, unknown>) => { eq: (col: string, val: string) => { select: (cols: string) => Promise<{ data: Array<{ id: string }> | null; error: { message: string } | null }> } } })
       .update({
         evidence_notes: data.evidence_notes || null,
         observations: data.observations || null,
         conformity_level: data.conformity_level || null,
       })
       .eq('id', id)
-    if (error) {
-      console.error('save assessment:', error.message)
+      .select('id')
+    // Aucune ligne modifiée = contrôle soumis ou réaffecté entre-temps : la base ne renvoie pas d'erreur.
+    const locked = !error && (saved ?? []).length === 0
+    if (error || locked) {
+      console.error('save assessment:', error?.message ?? 'contrôle non modifiable')
       if (!silent) {
-        setSaveError('Erreur lors de l\u2019enregistrement.')
+        setSaveError(locked
+          ? 'Ce contrôle n\u2019est plus modifiable. Rechargez la page.'
+          : 'Erreur lors de l\u2019enregistrement.')
         setSaving(false)
       }
       return false
