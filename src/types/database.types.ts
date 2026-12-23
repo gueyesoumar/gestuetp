@@ -277,6 +277,10 @@ export interface PlatformRolePermissions {
   can_manage_workflow?: boolean
   /** Accès à la piste d'audit (F6, migration 00179). */
   can_view_audit_trail?: boolean
+  /** Risques et politiques (migration 00384). */
+  can_manage_risks?: boolean
+  can_manage_policies?: boolean
+  can_approve_policies?: boolean
   dashboard_views?: DashboardView[]
   default_dashboard_view?: DashboardView
   /** Permissions groupe (optionnelles, ignorées pour les cabinets classiques) */

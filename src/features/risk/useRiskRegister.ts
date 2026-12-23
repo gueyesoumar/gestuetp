@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../hooks/useAuth'
+import { useToast } from '../../hooks/useToast'
+import { writeErrorMessage } from '../../lib/writeError'
 import { useDemoLens, demoLensFilter } from '../demo/DemoLensContext'
 import { riskExposure } from '../../lib/constants'
 import type { RiskCatalogEntry, ScoreDimension } from '../../types/database.types'
@@ -49,6 +51,7 @@ interface RegisterData {
 
 export function useRiskRegister(): RegisterData {
   const { profile } = useAuth()
+  const toast = useToast()
   const { lensOn } = useDemoLens()
   const orgId = profile?.organization_id ?? null
   const uid = profile?.id ?? null
@@ -111,10 +114,14 @@ export function useRiskRegister(): RegisterData {
   }, [orgId, profile?.id, refresh])
 
   const deleteScenario = useCallback(async (id: string): Promise<void> => {
-    const { error: e } = await supabase.from('risk_scenarios').delete().eq('id', id)
-    if (e) { console.error('[deleteScenario]', e.message); return }
+    const { data, error: e } = await supabase.from('risk_scenarios').delete().eq('id', id).select('id')
+    if (e || !data?.length) {
+      console.error('[deleteScenario]', e?.message ?? 'aucune ligne supprimée')
+      toast.error(writeErrorMessage(e))
+      return
+    }
     refresh()
-  }, [refresh])
+  }, [refresh, toast])
 
   return { scenarios, catalog, assets, loading, error, createScenario, deleteScenario, refresh }
 }

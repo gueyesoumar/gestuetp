@@ -9,6 +9,7 @@ import {
 } from '../../lib/constants'
 import type { RiskCatalogEntry } from '../../types/database.types'
 import type { ScenarioRow } from './useRiskRegister'
+import { ReadOnlyFieldset } from '../../components/ui/ReadOnlyFieldset'
 
 const kindLabel = (k: string): string => RISK_CONTROL_LINK_KINDS.find((x) => x.value === k)?.label ?? k
 const pct = (v: number): number => Math.round(v * 100)
@@ -16,7 +17,7 @@ const expColor = (v: number): string => v >= 60 ? '#C0392B' : v >= 30 ? '#B8860B
 const SEV_COLOR: Record<string, string> = { critique: '#C0392B', eleve: '#B8860B', moyen: '#3B82F6', faible: '#6B7280' }
 
 /** Nœud papillon EBIOS : menace → [barrières] → scénario/actif → événement redouté. */
-export function ScenarioBowtie({ scenario, catalog, onClose }: { scenario: ScenarioRow; catalog: RiskCatalogEntry[]; onClose: () => void }): JSX.Element {
+export function ScenarioBowtie({ scenario, catalog, readOnly, onClose }: { scenario: ScenarioRow; catalog: RiskCatalogEntry[]; readOnly: boolean; onClose: () => void }): JSX.Element {
   const { barriers, search, link, unlink } = useScenarioControls(scenario.id)
   const { incidents, bump, search: searchInc, link: linkInc, unlink: unlinkInc } = useScenarioIncidents(scenario.id, scenario.dimension)
   const pol = useScenarioPolicies(scenario.id)
@@ -72,6 +73,7 @@ export function ScenarioBowtie({ scenario, catalog, onClose }: { scenario: Scena
           <BowtieCard title="Événement redouté" tone="amber" main={label(scenario.feared_event_ref) ?? 'Non précisé'} />
         </div>
 
+        <ReadOnlyFieldset readOnly={readOnly}>
         {/* Barrières */}
         <div className="px-5 pb-4">
           <div className="flex items-center gap-2 mb-2">
@@ -129,6 +131,7 @@ export function ScenarioBowtie({ scenario, catalog, onClose }: { scenario: Scena
           <p className="text-[11px] text-gray-400 mb-2">Un incident de la dimension aggrave <b>automatiquement</b> la vraisemblance ; liez-en un explicitement pour cibler ce scénario précis.</p>
           <IncidentLinker onSearch={searchInc} onLink={linkInc} existing={incidents} />
         </div>
+        </ReadOnlyFieldset>
       </div>
     </div>
   )
