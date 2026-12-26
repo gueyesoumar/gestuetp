@@ -3,6 +3,8 @@ import { Plus, X } from 'lucide-react'
 import { ErrorAlert } from '../../../../components/ui/ErrorAlert'
 import { SensitivityBadge } from '../../../../components/ui/SensitivityBadge'
 import type { Document } from '../../../../types/database.types'
+import { CarriedBadge } from '../../reprise/CarriedBadge'
+import { EvidenceValidity } from '../../evidence-validity/EvidenceValidity'
 
 interface DocumenterStepProps {
   documents: Document[]
@@ -54,6 +56,8 @@ export function DocumenterStep({ documents, uploading, uploadError, onUpload, on
             <li key={doc.id} className="flex items-center gap-2.5 rounded-lg border border-gray-100 bg-white px-3 py-2">
               <FileIcon mimeType={doc.mime_type} />
               <span className="flex-1 min-w-0 text-[11.5px] font-medium text-gray-900 truncate">{doc.file_name}</span>
+              <CarriedBadge carried={!!doc.carried_from_document_id} />
+              <EvidenceValidity documentId={doc.id} validUntil={doc.valid_until} revisedAt={doc.ai_metadata?.last_revision_date ?? null} readOnly={readOnly} />
               <SensitivityBadge
                 level={doc.ai_sensitivity}
                 counts={{ pii: doc.ai_pii_count, financial: doc.ai_financial_count, secret: doc.ai_secret_count }}

@@ -13,6 +13,7 @@ import { SplitForm } from '../components/ui/SplitForm'
 import { SplitFormSection } from '../components/ui/SplitFormSection'
 import { LoadingSpinner } from '../components/ui/LoadingSpinner'
 import { ErrorAlert } from '../components/ui/ErrorAlert'
+import { EntityComplianceHistory } from '../features/entity-history/EntityComplianceHistory'
 import type { ExigenceReglementaire } from '../types/database.types'
 
 export function ClientDetailPage() {
@@ -33,6 +34,7 @@ export function ClientDetailPage() {
   const [ca, setCa] = useState('')
   const [sites, setSites] = useState('')
 
+  const [view, setView] = useState<'fiche' | 'historique'>('fiche')
   const [exigences, setExigences] = useState<ExigenceReglementaire[]>([])
   const [logoUrl, setLogoUrl] = useState<string | null>(null)
   const [brandPrimary, setBrandPrimary] = useState<string | null>(null)
@@ -113,6 +115,19 @@ export function ClientDetailPage() {
       <h2 className="mt-4 text-xl font-semibold text-gray-900">{client.client_name}</h2>
       <p className="mt-1 text-[13px] text-gray-500">Fiche client interne au cabinet.</p>
 
+      <div className="mt-4 flex gap-5 border-b border-gray-200" role="tablist">
+        {([['fiche', 'Fiche client'], ['historique', 'Historique de conformité']] as const).map(([k, label]) => (
+          <button key={k} type="button" role="tab" aria-selected={view === k} onClick={() => setView(k)}
+            className={`-mb-px border-b-2 pb-3 text-[13px] font-medium ${view === k ? 'border-gold-500 text-forest-700' : 'border-transparent text-gray-500 hover:text-gray-700'}`}>
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {view === 'historique' && (
+        <div className="mt-6"><EntityComplianceHistory clientOrgId={client.client_org_id} missionPath={(id) => `/missions/${id}`} /></div>
+      )}
+
       {updateError && <div className="mt-4"><ErrorAlert message={updateError} /></div>}
       {success && (
         <div className="mt-4 rounded-lg bg-green-50 p-3 text-[13px] text-green-700">
@@ -120,7 +135,7 @@ export function ClientDetailPage() {
         </div>
       )}
 
-      <div className="mt-6">
+      <div className={view === 'fiche' ? 'mt-6' : 'hidden'}>
         <SplitForm onSubmit={handleSubmit} submitting={updating}>
           <SplitFormSection title="Identit&eacute;" description="Nom, coordonn&eacute;es et immatriculation du client">
             <ClientIdentitySection

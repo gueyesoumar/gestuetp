@@ -64,16 +64,21 @@ export function InterControlProvider({ missionId, children }: { missionId: strin
       }))
       setAssessments(minis)
 
-      const { data: mData, error: mErr } = await supabase
-        .from('control_mappings')
-        .select('source_control_id, target_control_id, relationship')
-        .abortSignal(ctrl.signal)
-      if (ctrl.signal.aborted) return
-      if (mErr) { console.error('interControl mappings:', mErr.message) }
-      else setMappings((mData ?? []) as Mapping[])
+      // Seules les correspondances entre contrôles de la mission comptent : lecture ciblée
+      // (la lecture intégrale de la table serait tronquée à 1000 lignes par PostgREST).
+      const controlIds = [...new Set(minis.map((a) => a.control_id))]
+      if (controlIds.length > 1) {
+        const { data: mData, error: mErr } = await supabase
+          .rpc('get_control_mappings_among', { p_control_ids: controlIds })
+          .abortSignal(ctrl.signal)
+        if (ctrl.signal.aborted) return
+        if (mErr) { console.error('interControl mappings:', mErr.message) }
+        else setMappings(mData ?? [])
+      } else {
+        setMappings([])
+      }
 
       // Liens preuve mutualisée ↔ contrôle, pour propager un constat sur une preuve partagée.
-      const controlIds = [...new Set(minis.map((a) => a.control_id))]
       if (controlIds.length > 0) {
         const { data: eData, error: eErr } = await supabase
           .from('evidence_catalog')

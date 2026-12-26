@@ -2,6 +2,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { authenticateCaller, sameCabinet, ACCESS_DENIED } from '../_shared/auth.ts'
 import { hasCabinetPerm } from '../_shared/cabinet-permissions.ts'
+import { requestExpiredEvidence } from '../_shared/mission-reprise.ts'
 
 interface AssignmentEntry {
   control_id: string
@@ -44,7 +45,7 @@ Deno.serve(async (req) => {
     // 3. Verifier que la mission existe
     const { data: mission, error: mErr } = await supabaseAdmin
       .from('missions')
-      .select('id, cabinet_id, framework_id, associate_id')
+      .select('id, cabinet_id, framework_id, associate_id, status, review_of_mission_id')
       .eq('id', mission_id)
       .single()
 
@@ -134,6 +135,12 @@ Deno.serve(async (req) => {
       .update({ status: 'planning' })
       .eq('id', mission_id)
       .in('status', ['initialization', 'scoping'])
+
+    // 8. Mission reprise démarrée sans questionnaire : redemander les preuves expirées (L3).
+    //    Après l'envoi du questionnaire, launch-questionnaire s'en est déjà chargé.
+    if (mission.review_of_mission_id && mission.status === 'initialization') {
+      await requestExpiredEvidence(supabaseAdmin, mission_id, callerProfile.id)
+    }
 
     return new Response(
       JSON.stringify({ success: true, count: entries.length }),

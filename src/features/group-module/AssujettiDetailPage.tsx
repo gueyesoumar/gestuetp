@@ -14,8 +14,9 @@ import { ErrorAlert } from '../../components/ui/ErrorAlert'
 import { AssujettiInviteModal } from '../regul/AssujettiInviteModal'
 import { ReviewCyclesCard } from '../regul/review/ReviewCyclesCard'
 import { useEdition } from '../edition/EditionContext'
+import { EntityComplianceHistory } from '../entity-history/EntityComplianceHistory'
 
-type Tab = 'apercu' | 'controles' | 'constats' | 'plans' | 'revues' | 'contacts'
+type Tab = 'apercu' | 'controles' | 'historique' | 'constats' | 'plans' | 'revues' | 'contacts'
 
 /**
  * Dossier d'assujetti (Regul) - vue 360° à onglets. Page dédiée, distincte de
@@ -47,6 +48,7 @@ export function AssujettiDetailPage(): JSX.Element {
   const tabs: { key: Tab; label: string; count?: number }[] = [
     { key: 'apercu', label: "Vue d'ensemble" },
     { key: 'controles', label: 'Contrôles', count: data.missions.length },
+    { key: 'historique', label: 'Historique de conformité' },
     ...(canMeasures ? [{ key: 'constats' as Tab, label: 'Constats', count: findings.length }, { key: 'plans' as Tab, label: "Plans d'action", count: cars.length }] : []),
     { key: 'revues', label: 'Revues', count: data.cycles.length },
     { key: 'contacts', label: 'Contacts & accès' },
@@ -89,6 +91,7 @@ export function AssujettiDetailPage(): JSX.Element {
         </section>
       )}
 
+      {tab === 'historique' && <EntityComplianceHistory clientOrgId={data.id} missionPath={(mid) => `/controles/${mid}`} />}
       {tab === 'constats' && <AssujettiFindings findings={findings} />}
       {tab === 'plans' && <AssujettiPlans cars={cars} />}
       {tab === 'revues' && <ReviewCyclesCard orgId={data.id} frameworks={frameworks} />}

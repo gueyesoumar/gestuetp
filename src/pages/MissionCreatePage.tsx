@@ -10,6 +10,7 @@ import { MissionTeamStep } from '../features/missions/steps/MissionTeamStep'
 import { MissionCalendarStep } from '../features/missions/steps/MissionCalendarStep'
 import { MissionConfirmStep } from '../features/missions/steps/MissionConfirmStep'
 import { QuickClientModal } from '../features/missions/QuickClientModal'
+import { RepriseChoicePanel } from '../features/missions/reprise/RepriseChoicePanel'
 import { FormWizard, type WizardStep } from '../components/ui/FormWizard'
 import { LoadingSpinner } from '../components/ui/LoadingSpinner'
 import { useToast } from '../hooks/useToast'
@@ -26,7 +27,7 @@ export function MissionCreatePage() {
 
   const scopeError = f.scopeControlIds.size === 0
     ? 'Sélectionnez au moins un contrôle.'
-    : (!f.missionName.trim() ? 'Nommez la mission.' : null)
+    : (!f.missionName.trim() ? 'Nommez la mission.' : f.reprise.blockedReason)
   // Séparation des devoirs : l'associé (validateur ultime) et le chef doivent être
   // deux personnes distinctes (le serveur le refuse aussi - cf. create-mission).
   const sameError = f.associateId && f.leadAuditorId && f.associateId === f.leadAuditorId
@@ -43,8 +44,10 @@ export function MissionCreatePage() {
     : (f.selectedClient ? `${f.selectedClient.client_name}${f.selectedClient.client_sector ? ` · ${f.selectedClient.client_sector}` : ''}` : '-')
 
   const handleSubmit = async () => {
+    if (f.reprise.blockedReason) { toast.warn(f.reprise.blockedReason); return }
     const res = await f.submit()
     if (res.ok) {
+      if (res.warning) toast.warn('Reprise incomplète', { description: res.warning, duration: 12000 })
       toast.success('Mission créée', {
         description: f.missionName,
         action: { label: 'Voir', onClick: () => navigate('/missions') },
@@ -102,9 +105,11 @@ export function MissionCreatePage() {
     label: 'Périmètre',
     validate: () => {
       setScopeTouched(true)
-      return f.scopeControlIds.size > 0 && f.missionName.trim().length > 0
+      return scopeError === null
     },
     content: (
+      <div className="space-y-5">
+      <RepriseChoicePanel reprise={f.reprise} />
       <MissionScopeStep
         framework={f.selectedFramework}
         domains={f.domains}
@@ -116,6 +121,7 @@ export function MissionCreatePage() {
         onToggleDomain={f.toggleDomain}
         error={scopeTouched ? scopeError : null}
       />
+      </div>
     ),
   })
 

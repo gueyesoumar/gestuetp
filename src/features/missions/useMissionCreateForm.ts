@@ -10,6 +10,7 @@ import { useMembers } from '../members/useMembers'
 import { useSubsidiaries } from '../group-module/useSubsidiaries'
 import { useFrameworkDomains } from './useFrameworkDomains'
 import { useCreateMission } from './useCreateMission'
+import { useMissionReprise } from './reprise/useMissionReprise'
 import { useFieldValidation, required } from '../../hooks/useFieldValidation'
 import type { MissionKind } from '../../types/database.types'
 
@@ -97,6 +98,9 @@ export function useMissionCreateForm() {
   // Cible de la mission : self (Entreprise), filiale (supervision continue) ou client (audit).
   const targetName = isReflexive ? selfOrgName : isSupervision ? selectedSubsidiary?.name : selectedClient?.client_name
   const targetSelected = isReflexive ? true : isSupervision ? !!subsidiaryId : !!clientId
+  // Organisation cible (= missions.client_id) pour proposer la reprise d'une mission clôturée (L1).
+  const targetOrgId = isReflexive ? profile?.organization_id : isSupervision ? subsidiaryId : selectedClient?.client_org_id
+  const reprise = useMissionReprise(targetOrgId, frameworkId)
 
   const allControlIds = useMemo(() => domains.flatMap((d) => d.controls.map((c) => c.id)), [domains])
   const totalFrameworkControls = allControlIds.length
@@ -177,8 +181,9 @@ export function useMissionCreateForm() {
         workflow_template_id: workflowTemplateId || undefined,
         ai_consent_override: aiConsentOverride,
         ai_anonymize_override: aiAnonymizeOverride,
+        ...reprise.payload,
       }),
-    [missionName, isReflexive, isSupervision, subsidiaryId, clientId, frameworkId, leadAuditorId, associateId, startDate.value, endDate.value, allMemberIds, kind, scopeControlIds, workflowTemplateId, aiConsentOverride, aiAnonymizeOverride, createMission],
+    [missionName, isReflexive, isSupervision, subsidiaryId, clientId, frameworkId, leadAuditorId, associateId, startDate.value, endDate.value, allMemberIds, kind, scopeControlIds, workflowTemplateId, aiConsentOverride, aiAnonymizeOverride, reprise.payload, createMission],
   )
 
   return {
@@ -190,7 +195,7 @@ export function useMissionCreateForm() {
     workflowTemplateId, setWorkflowTemplateId,
     aiConsentOverride, setAiConsentOverride,
     aiAnonymizeOverride, setAiAnonymizeOverride,
-    selectedFramework, selectedClient, selectedSubsidiary, targetName, targetSelected,
+    selectedFramework, selectedClient, selectedSubsidiary, targetName, targetSelected, reprise,
     allMemberIds, teamSize, totalControls, totalFrameworkControls, selectedDomains, eligibleLeadIds, submit,
   }
 }
