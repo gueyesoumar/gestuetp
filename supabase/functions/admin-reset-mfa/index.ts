@@ -11,27 +11,12 @@ function json(body: unknown, status: number): Response {
   return new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
 }
 
-function readAal(token: string): string | null {
-  try {
-    const payload = token.split('.')[1]
-    if (!payload) return null
-    const claims = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/')))
-    return typeof claims?.aal === 'string' ? claims.aal : null
-  } catch { return null }
-}
-
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
 
   const guard = await requirePlatformOwner(req, corsHeaders)
   if (guard instanceof Response) return guard
   const { owner, admin } = guard
-
-  // L'admin qui réinitialise doit lui-même avoir passé la MFA (défense cohérente).
-  const token = (req.headers.get('Authorization') ?? '').replace('Bearer ', '').trim()
-  if (Deno.env.get('MFA_ENFORCE') === 'on' && readAal(token) !== 'aal2') {
-    return json({ error: 'Authentification à deux facteurs requise' }, 401)
-  }
 
   try {
     const body = (await req.json().catch(() => ({}))) as { email?: string; reason?: string }

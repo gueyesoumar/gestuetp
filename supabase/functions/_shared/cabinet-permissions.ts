@@ -27,3 +27,17 @@ export async function hasCabinetPerm(
   }
   return data === true
 }
+
+/**
+ * Vrai si l'utilisateur possède lui-même toutes les permissions du rôle : on ne peut pas
+ * attribuer un droit que l'on n'a pas.
+ */
+export async function canGrantRole(
+  admin: SupabaseClient,
+  userId: string,
+  rolePermissions: Record<string, unknown> | null,
+): Promise<boolean> {
+  const granted = Object.entries(rolePermissions ?? {}).filter(([, v]) => v === true || v === 'true').map(([k]) => k)
+  const owned = await Promise.all(granted.map((perm) => hasCabinetPerm(admin, userId, perm)))
+  return owned.every(Boolean)
+}

@@ -1,4 +1,5 @@
 import { createClient } from 'npm:@supabase/supabase-js@2'
+import { mfaRefusal } from './mfa.ts'
 
 /**
  * Vérifie que l'appelant est un super-admin Gëstu actif.
@@ -24,6 +25,10 @@ export async function requirePlatformOwner(
   if (!token) {
     return jsonResponse({ error: 'Non autorisé' }, 401, corsHeaders)
   }
+
+  // Double authentification obligatoire : ces fonctions agissent sur toute la plateforme.
+  const mfaDenied = mfaRefusal(token, corsHeaders)
+  if (mfaDenied) return mfaDenied
 
   const supabaseUrl = Deno.env.get('SUPABASE_URL')!
   const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
