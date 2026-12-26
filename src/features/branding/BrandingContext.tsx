@@ -47,6 +47,8 @@ const NEUTRAL_HOSTNAMES = new Set([
   'app.gestugroup.com',
   'gestugroup.com',
   'www.gestugroup.com',
+  // Site de test normal (base de test) ; la marque blanche se teste sur test-marque.gestugroup.com.
+  'test.gestugroup.com',
   'localhost',
   '127.0.0.1',
 ])

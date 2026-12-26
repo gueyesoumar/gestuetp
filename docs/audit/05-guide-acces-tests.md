@@ -4,10 +4,13 @@
 
 ## 1. Environnements
 
-| Produit | URL | Instance Supabase | Branche |
+| Environnement | URL | Instance Supabase | Branche |
 |---|---|---|---|
-| Comply (prod) | `https://app.gestugroup.com` | `jibblzpownddlodzmewj` | `main` |
-| Regul (démo) | `https://gestu-regul.vercel.app` | `snayznxraupndrdmhbak` | `staging` |
+| Production | `https://app.gestugroup.com` | `jibblzpownddlodzmewj` | `main` |
+| Test normal | `https://test.gestugroup.com` | `snayznxraupndrdmhbak` | `staging` |
+| Test marque blanche | `https://test-marque.gestugroup.com` | `snayznxraupndrdmhbak` | `staging` |
+
+Les deux adresses de test partagent le même déploiement et les mêmes données ; seule l'apparence change. L'accès passe d'abord par la connexion Vercel (ou un lien de partage Vercel).
 
 > Recommandation : fournir à l'auditeur un **environnement de recette dédié** (données de test), distinct de la production, pour les tests intrusifs.
 

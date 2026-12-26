@@ -40,8 +40,8 @@ Sinon les comptes ne peuvent pas enrôler leur facteur → toutes les opération
 1. **TOTP activé** : Dashboard Supabase → Authentication → Multi-Factor Authentication → TOTP activé, « max enrolled factors » ≥ 1.
 2. **Site URL correcte** : Authentication → URL Configuration → Site URL = l'URL de production (pas `localhost`). Ajouter aussi les Redirect URLs. (L'issuer MFA est de toute façon forcé côté code - « Gëstu Regul » / « Gëstu Comply » - mais la Site URL sert aux liens magiques/reset.)
 3. **Topologie de déploiement Vercel** (piège connu) :
-   - **Regul** = `gestu-regul.vercel.app`. Pousser `feat/regul-lot1` ne suffit pas : **promouvoir le déploiement en Production** (Vercel → Deployments → ⋯ → Promote to Production), ou régler Production Branch = `feat/regul-lot1`.
-   - **Comply** = `main` (app.gestugroup.com).
+   - **Test** (snayz) = `test.gestugroup.com`, branche `staging`.
+   - **Production** (jibbl) = `app.gestugroup.com`, branche `main`.
 
 ---
 
