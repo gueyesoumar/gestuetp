@@ -3,7 +3,7 @@ import { supabase } from '../../lib/supabase'
 import { invokeEdgeFunction } from '../../lib/invokeEdgeFunction'
 import { useAuth } from '../../hooks/useAuth'
 import { useToast } from '../../hooks/useToast'
-import type { AuditCampaign, AuditCampaignInsert, CampaignStatus } from '../../types/database.types'
+import type { AuditCampaign, AuditCampaignInsert } from '../../types/database.types'
 
 export interface CampaignSummary extends AuditCampaign {
   frameworkName: string
@@ -18,7 +18,6 @@ interface UseAuditCampaignsReturn {
   error: string | null
   createCampaign: (data: AuditCampaignInsert, entityIds: string[]) => Promise<string | null>
   creating: boolean
-  updateStatus: (campaignId: string, status: CampaignStatus) => Promise<boolean>
   deleteCampaign: (campaignId: string, deleteMissions: boolean) => Promise<boolean>
   deleting: boolean
   refetch: () => void
@@ -160,20 +159,6 @@ export function useAuditCampaigns(): UseAuditCampaignsReturn {
     return res.data.campaign_id
   }, [refetch, toast])
 
-  const updateStatus = useCallback(async (campaignId: string, status: CampaignStatus): Promise<boolean> => {
-    const { error: err } = await supabase
-      .from('audit_campaigns')
-      .update({ status } as never)
-      .eq('id', campaignId)
-
-    if (err) {
-      console.error('updateCampaignStatus:', err.message)
-      return false
-    }
-    refetch()
-    return true
-  }, [refetch])
-
   const [deleting, setDeleting] = useState(false)
 
   const deleteCampaign = useCallback(async (campaignId: string, deleteMissions: boolean): Promise<boolean> => {
@@ -191,5 +176,5 @@ export function useAuditCampaigns(): UseAuditCampaignsReturn {
     return true
   }, [refetch, toast])
 
-  return { campaigns, loading, error, createCampaign, creating, updateStatus, deleteCampaign, deleting, refetch }
+  return { campaigns, loading, error, createCampaign, creating, deleteCampaign, deleting, refetch }
 }
