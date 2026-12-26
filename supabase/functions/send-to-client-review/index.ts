@@ -1,5 +1,6 @@
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
+import { mfaRefusal } from '../_shared/mfa.ts'
 import { notifyMany } from '../_shared/notify.ts'
 
 Deno.serve(async (req) => {
@@ -22,6 +23,8 @@ Deno.serve(async (req) => {
     )
 
     const token = authHeader.replace('Bearer ', '')
+    const mfaDenied = mfaRefusal(token, corsHeaders)
+    if (mfaDenied) return mfaDenied
     const { data: { user: caller }, error: authError } = await supabaseAdmin.auth.getUser(token)
     if (authError || !caller) {
       return new Response(

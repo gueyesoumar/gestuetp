@@ -1,5 +1,6 @@
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
+import { mfaRefusal } from '../_shared/mfa.ts'
 import { logActivity } from '../_shared/audit-log.ts'
 
 /**
@@ -396,6 +397,8 @@ Deno.serve(async (req) => {
     // 1. Appelant via JWT vérifié uniquement.
     const authHeader = req.headers.get('Authorization')
     if (!authHeader) return json({ error: 'Non autorisé' }, 401)
+    const mfaDenied = mfaRefusal(authHeader.replace('Bearer ', ''), corsHeaders)
+    if (mfaDenied) return mfaDenied
     const { data: { user: caller }, error: authError } = await admin.auth.getUser(authHeader.replace('Bearer ', ''))
     if (authError || !caller) return json({ error: 'Non autorisé' }, 401)
 

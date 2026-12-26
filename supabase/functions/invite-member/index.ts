@@ -1,7 +1,8 @@
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
+import { mfaRefusal } from '../_shared/mfa.ts'
 import { logActivity } from '../_shared/audit-log.ts'
-import { hasCabinetPerm } from '../_shared/cabinet-permissions.ts'
+import { canGrantRole, hasCabinetPerm } from '../_shared/cabinet-permissions.ts'
 import { sendEmail } from '../_shared/resend.ts'
 import { memberInviteTemplate } from '../_shared/email-templates/auth.ts'
 import { resolveCabinetSiteUrl } from '../_shared/cabinet-site-url.ts'
@@ -47,6 +48,8 @@ Deno.serve(async (req) => {
     )
 
     const token = authHeader.replace('Bearer ', '')
+    const mfaDenied = mfaRefusal(token, corsHeaders)
+    if (mfaDenied) return mfaDenied
     const { data: { user: caller }, error: authError } = await supabaseAdmin.auth.getUser(token)
     if (authError || !caller) {
       return jsonResponse({ error: 'Non autorisé' }, 401)
@@ -139,13 +142,17 @@ Deno.serve(async (req) => {
     // Vérifier que le rôle existe dans l'organisation
     const { data: role, error: roleError } = await supabaseAdmin
       .from('platform_roles')
-      .select('id')
+      .select('id, permissions')
       .eq('id', role_id!)
       .eq('organization_id', organization_id)
       .single()
 
     if (roleError || !role) {
       return jsonResponse({ error: 'Rôle invalide pour cette organisation' }, 400)
+    }
+    // Client non typé : permissions est un jsonb clé/booléen.
+    if (!(await canGrantRole(supabaseAdmin, cp.id, (role as { permissions: Record<string, unknown> | null }).permissions))) {
+      return jsonResponse({ error: 'Ce rôle donne des permissions que vous ne possédez pas. Demandez à une personne qui gère les rôles.' }, 403)
     }
 
     // Créer le compte auth

@@ -1,5 +1,6 @@
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
+import { isEmailLinkSession, mfaRefusal } from '../_shared/mfa.ts'
 import { setUserPassword } from '../_shared/set-user-password.ts'
 
 /**
@@ -32,6 +33,14 @@ Deno.serve(async (req) => {
 
     const { data: { user }, error: authError } = await admin.auth.getUser(token)
     if (authError || !user) return json({ error: 'Non autorisé' }, 401)
+
+    // Un compte protégé par un second facteur ne change pas son mot de passe sans lui, sauf depuis
+    // un lien reçu par e-mail. Sans facteur enregistré, c'est une première connexion.
+    const hasFactor = (user.factors ?? []).some((f) => f.status === 'verified')
+    if (hasFactor && !isEmailLinkSession(token)) {
+      const mfaDenied = mfaRefusal(token, corsHeaders)
+      if (mfaDenied) return mfaDenied
+    }
 
     const body = await req.json().catch(() => null) as { password?: string } | null
     const password = body?.password

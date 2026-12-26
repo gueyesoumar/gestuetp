@@ -1,5 +1,6 @@
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
+import { mfaRefusal } from '../_shared/mfa.ts'
 import { logActivity } from '../_shared/audit-log.ts'
 import { collectGithubForOrg } from '../_shared/github-collect.ts'
 
@@ -29,6 +30,8 @@ Deno.serve(async (req) => {
     const authHeader = req.headers.get('Authorization') ?? req.headers.get('x-auth-token')
     let callerId: string | null = null
     if (authHeader) {
+      const mfaDenied = mfaRefusal(authHeader.replace('Bearer ', ''), corsHeaders)
+      if (mfaDenied) return mfaDenied
       const { data: { user } } = await supabaseAdmin.auth.getUser(authHeader.replace('Bearer ', ''))
       callerId = user?.id ?? null
     }

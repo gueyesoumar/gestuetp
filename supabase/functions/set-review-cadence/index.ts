@@ -1,5 +1,6 @@
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
+import { mfaRefusal } from '../_shared/mfa.ts'
 import { hasCabinetPerm } from '../_shared/cabinet-permissions.ts'
 
 // n°18 Lot 1 : définir/mettre à jour la cadence de revue d'un couple (assujetti,
@@ -21,6 +22,8 @@ Deno.serve(async (req) => {
     const authHeader = req.headers.get('Authorization')
     if (!authHeader) return json({ error: 'Non autorisé' }, 401)
     const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
+    const mfaDenied = mfaRefusal(authHeader.replace('Bearer ', ''), corsHeaders)
+    if (mfaDenied) return mfaDenied
     const { data: { user: caller }, error: authError } = await admin.auth.getUser(authHeader.replace('Bearer ', ''))
     if (authError || !caller) return json({ error: 'Non autorisé' }, 401)
 

@@ -1,5 +1,6 @@
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
+import { mfaRefusal } from '../_shared/mfa.ts'
 import { hasCabinetPerm } from '../_shared/cabinet-permissions.ts'
 
 /**
@@ -46,6 +47,8 @@ Deno.serve(async (req) => {
     )
 
     const token = authHeader.replace('Bearer ', '').trim()
+    const mfaDenied = mfaRefusal(token, corsHeaders)
+    if (mfaDenied) return mfaDenied
     const { data: { user: caller }, error: authError } = await admin.auth.getUser(token)
     if (authError || !caller) {
       return jsonResponse({ error: 'Non autorisé' }, 401)

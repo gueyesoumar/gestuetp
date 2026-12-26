@@ -1,5 +1,6 @@
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
+import { mfaRefusal } from '../_shared/mfa.ts'
 import { logActivity } from '../_shared/audit-log.ts'
 import { hasCabinetPerm } from '../_shared/cabinet-permissions.ts'
 import { findLinkedOrgByRegistration } from '../_shared/org-links.ts'
@@ -47,6 +48,8 @@ Deno.serve(async (req) => {
     let callerId: string | null = null
     if (authHeader) {
       const token = authHeader.replace('Bearer ', '')
+      const mfaDenied = mfaRefusal(token, corsHeaders)
+      if (mfaDenied) return mfaDenied
       const { data: { user }, error } = await admin.auth.getUser(token)
       if (!error && user) callerId = user.id
     }
