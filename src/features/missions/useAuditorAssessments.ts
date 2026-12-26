@@ -12,6 +12,8 @@ interface UseAuditorAssessmentsResult {
   loading: boolean
   error: string | null
   refetch: () => void
+  /** Reporte dans la liste chargée des valeurs déjà enregistrées en base. */
+  patchLocal: (id: string, values: Pick<ControlAssessment, 'evidence_notes' | 'observations' | 'conformity_level'>) => void
 }
 
 export function useAuditorAssessments(missionId: string | undefined): UseAuditorAssessmentsResult {
@@ -22,6 +24,10 @@ export function useAuditorAssessments(missionId: string | undefined): UseAuditor
   const [refreshKey, setRefreshKey] = useState(0)
 
   const refetch = useCallback(() => setRefreshKey((k) => k + 1), [])
+
+  const patchLocal = useCallback<UseAuditorAssessmentsResult['patchLocal']>((id, values) => {
+    setAssessments((list) => list.map((a) => (a.id === id ? { ...a, ...values } : a)))
+  }, [])
 
   useEffect(() => {
     if (!missionId || !profile) {
@@ -54,5 +60,5 @@ export function useAuditorAssessments(missionId: string | undefined): UseAuditor
     return () => abortController.abort()
   }, [missionId, profile, refreshKey])
 
-  return { assessments, loading, error, refetch }
+  return { assessments, loading, error, refetch, patchLocal }
 }

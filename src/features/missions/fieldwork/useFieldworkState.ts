@@ -2,6 +2,7 @@ import { useState, useCallback } from 'react'
 import { supabase } from '../../../lib/supabase'
 import { invokeEdgeFunction } from '../../../lib/invokeEdgeFunction'
 import type { AssessmentWithControl } from '../useAuditorAssessments'
+import type { ControlFormValues, SaveControlForm } from './useControlForm'
 
 interface FieldworkState {
   selectedId: string | null
@@ -10,7 +11,7 @@ interface FieldworkState {
   saveError: string | null
   selectControl: (id: string) => void
   toggleAutoAdvance: () => void
-  saveAssessment: (id: string, data: { evidence_notes: string; observations: string; conformity_level: string | null }, opts?: { silent?: boolean }) => Promise<boolean>
+  saveAssessment: SaveControlForm
   submitAssessment: (id: string) => Promise<boolean>
   approveAssessment: (id: string, comment: string, stage?: string) => Promise<boolean>
   rejectAssessment: (id: string, comment: string, stage?: string) => Promise<boolean>
@@ -30,6 +31,7 @@ function readStorage<T>(key: string, fallback: T): T {
 export function useFieldworkState(
   assessments: AssessmentWithControl[],
   refetch: () => void,
+  patchLocal: (id: string, values: ControlFormValues) => void,
 ): FieldworkState {
   const [selectedId, setSelectedId] = useState<string | null>(
     () => assessments.find((a) => a.status === 'draft')?.control_id ?? assessments[0]?.control_id ?? null
@@ -61,7 +63,7 @@ export function useFieldworkState(
     }
   }, [autoAdvance, assessments, selectedId])
 
-  const saveAssessment = useCallback(async (id: string, data: { evidence_notes: string; observations: string; conformity_level: string | null }, opts?: { silent?: boolean }): Promise<boolean> => {
+  const saveAssessment = useCallback(async (id: string, data: ControlFormValues, opts?: { silent?: boolean }): Promise<boolean> => {
     const silent = opts?.silent === true
     if (!silent) {
       setSaving(true)
@@ -89,12 +91,14 @@ export function useFieldworkState(
       }
       return false
     }
+    // Sans cela, revenir sur ce contrôle réafficherait (puis réenregistrerait) l'ancien verdict.
+    patchLocal(id, data)
     if (!silent) {
       setSaving(false)
       refetch()
     }
     return true
-  }, [refetch])
+  }, [refetch, patchLocal])
 
   const submitAssessment = useCallback(async (id: string, conformity_override_reason?: string | null): Promise<boolean> => {
     setSaving(true)
