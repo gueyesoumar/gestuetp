@@ -5,6 +5,7 @@ import '@fontsource-variable/jetbrains-mono'
 import './index.css'
 import App from './App.tsx'
 import { ErrorBoundary } from './components/ErrorBoundary'
+import { EnvironmentBadge } from './components/EnvironmentBadge'
 import { installErrorBuffer } from './lib/errorBuffer'
 import { applyCachedBrandingAtBoot } from './features/branding/brandingCache'
 
@@ -17,5 +18,6 @@ createRoot(document.getElementById('root')!).render(
     <ErrorBoundary>
       <App />
     </ErrorBoundary>
+    <EnvironmentBadge />
   </StrictMode>,
 )
