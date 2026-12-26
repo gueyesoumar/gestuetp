@@ -2,6 +2,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { authenticateCaller } from '../_shared/auth.ts'
+import { hasCabinetPerm } from '../_shared/cabinet-permissions.ts'
 import { requireEntitlement } from '../_shared/require-entitlement.ts'
 
 /**
@@ -32,7 +33,6 @@ interface Payload {
   action: 'issue' | 'escalate' | 'set-status'
   entity_id?: string
   mission_id?: string | null
-  finding_ids?: string[]
   measure_type?: string
   title?: string
   legal_basis?: string | null
@@ -55,6 +55,9 @@ Deno.serve(async (req) => {
     if (!auth.ok) return json({ error: auth.message }, auth.status)
     const caller = auth.profile
     if (caller.role === 'client') return json({ error: 'Accès refusé' }, 403)
+    if (!(await hasCabinetPerm(admin, caller.id, 'can_issue_measures'))) {
+      return json({ error: 'Vous n\'avez pas la permission d\'émettre des mesures.' }, 403)
+    }
 
     const { data: callerOrg } = await admin.from('organizations').select('types').eq('id', caller.organization_id).single()
     if (!(Array.isArray(callerOrg?.types) && callerOrg!.types.includes('group'))) {
@@ -90,10 +93,15 @@ Deno.serve(async (req) => {
       if (!subtree.has(entityId)) return json({ error: "Assujetti hors de votre périmètre" }, 403)
       if (!body.measure_type || !MEASURE_TYPES.includes(body.measure_type)) return json({ error: 'Type de mesure invalide' }, 400)
       if (!body.title?.trim()) return json({ error: 'Titre requis' }, 400)
+      // Rattachement à une mission : elle doit appartenir à l'assujetti.
+      if (body.mission_id) {
+        const { data: mis } = await admin.from('missions').select('client_id').eq('id', body.mission_id).maybeSingle()
+        if (!mis || mis.client_id !== entityId) return json({ error: "La mission ne correspond pas à l'assujetti" }, 400)
+      }
       const { data: m, error } = await admin.from('regulatory_measures').insert({
         entity_id: entityId,
         mission_id: body.mission_id ?? null,
-        finding_ids: body.finding_ids ?? [],
+        finding_ids: [],
         measure_type: body.measure_type,
         status: 'issued',
         title: body.title.trim(),

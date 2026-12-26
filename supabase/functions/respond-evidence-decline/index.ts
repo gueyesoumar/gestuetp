@@ -1,5 +1,6 @@
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
+import { isInMissionTeam, NOT_IN_TEAM } from '../_shared/mission-team.ts'
 import { mfaRefusal } from '../_shared/mfa.ts'
 
 /**
@@ -80,7 +81,7 @@ Deno.serve(async (req) => {
       .select(`
         id, mission_id, status, decline_reason, decline_justification,
         evidence_catalog:evidence_catalog!inner(id, name, control_id),
-        mission:missions!inner(id, cabinet_id)
+        mission:missions!inner(id, cabinet_id, lead_auditor_id, associate_id)
       `)
       .eq('id', evidence_request_id)
       .single()
@@ -92,13 +93,14 @@ Deno.serve(async (req) => {
       decline_reason: string | null
       decline_justification: string | null
       evidence_catalog: { id: string; name: string; control_id: string }
-      mission: { id: string; cabinet_id: string }
+      mission: { id: string; cabinet_id: string; lead_auditor_id: string | null; associate_id: string | null }
     }
 
     // Membership cabinet
     if (request.mission.cabinet_id !== cp.organization_id) {
       return jsonResponse({ error: 'Cette mission n\'appartient pas à votre cabinet' }, 403)
     }
+    if (!(await isInMissionTeam(admin, cp.id, request.mission))) return jsonResponse({ error: NOT_IN_TEAM }, 403)
 
     // Statut de départ
     if (request.status !== 'declined_by_client') {

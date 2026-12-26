@@ -2,26 +2,18 @@
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { authenticateCaller } from '../_shared/auth.ts'
+import { hasCabinetPerm } from '../_shared/cabinet-permissions.ts'
 
 /**
- * probative-log — journal à valeur probante (Gëstu Regul / S1).
+ * probative-log : contrôle d'intégrité du journal à valeur probante (Gëstu Regul / S1).
  *
- * Actions : append | verify
- *  - append : ajoute une entrée (le hash/seq/prev_hash sont calculés par le
- *    trigger base, autorité unique). Écriture service_role uniquement.
- *  - verify : rejoue la chaîne (verify_probative_chain) et renvoie l'intégrité.
+ * Action : verify, qui rejoue la chaîne (verify_probative_chain) et renvoie l'intégrité.
+ * L'ajout libre n'existe pas : seules les fonctions métier (mesures, incidents) y écrivent.
  *
- * Gardes : appelant authentifié, staff régulateur (org de type group, jamais
- * un rôle client).
+ * Gardes : staff régulateur (org de type group) ayant can_view_audit_trail.
  */
 
-interface Payload {
-  action: 'append' | 'verify'
-  action_type?: string
-  subject_type?: string
-  subject_id?: string
-  data?: Record<string, unknown>
-}
+interface Payload { action?: string }
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -43,6 +35,9 @@ Deno.serve(async (req) => {
     if (!auth.ok) return json({ error: auth.message }, auth.status)
     const caller = auth.profile
     if (caller.role === 'client') return json({ error: 'Accès refusé' }, 403)
+    if (!(await hasCabinetPerm(admin, caller.id, 'can_view_audit_trail'))) {
+      return json({ error: 'Vous n\'avez pas la permission de consulter la piste d\'audit.' }, 403)
+    }
 
     const { data: callerOrg } = await admin
       .from('organizations').select('types').eq('id', caller.organization_id).single()
@@ -60,26 +55,6 @@ Deno.serve(async (req) => {
       }
       const row = Array.isArray(data) ? data[0] : data
       return json({ integrity: row ?? { ok: true, checked: 0, broken_seq: null } })
-    }
-
-    if (body.action === 'append') {
-      if (!body.action_type) return json({ error: 'action_type requis' }, 400)
-      const { data, error } = await admin
-        .from('probative_log')
-        .insert({
-          actor_user_id: caller.id,
-          action_type: body.action_type,
-          subject_type: body.subject_type ?? null,
-          subject_id: body.subject_id ?? null,
-          payload: body.data ?? {},
-        })
-        .select('seq, occurred_at, action_type, subject_type, subject_id, hash, prev_hash')
-        .single()
-      if (error) {
-        console.error('[probative-log] append:', error.message)
-        return json({ error: "Impossible d'ajouter l'entrée" }, 500)
-      }
-      return json({ entry: data }, 201)
     }
 
     return json({ error: 'Action inconnue' }, 400)
