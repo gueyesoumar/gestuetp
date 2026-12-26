@@ -1,4 +1,4 @@
-import { useMemo, useState, useCallback } from 'react'
+import { useMemo, useRef, useState, useCallback } from 'react'
 import { ArrowLeft, Keyboard, RotateCcw } from 'lucide-react'
 import { useAuth } from '../../../hooks/useAuth'
 import { useAuditorAssessments } from '../useAuditorAssessments'
@@ -6,7 +6,7 @@ import { useReviewAssessments } from '../useReviewAssessments'
 import { useFieldworkState } from './useFieldworkState'
 import { useFieldworkShortcuts } from './useFieldworkShortcuts'
 import { FieldworkSidebar } from './FieldworkSidebar'
-import { ControlWorkArea } from './ControlWorkArea'
+import { ControlWorkArea, type ControlFormActions } from './ControlWorkArea'
 import { ShortcutsHelpModal } from './ShortcutsHelpModal'
 import { RightRail } from './right-rail/RightRail'
 import { LoadingSpinner } from '../../../components/ui/LoadingSpinner'
@@ -47,7 +47,7 @@ interface MissionFieldworkTabProps {
 
 export function MissionFieldworkTab({ mission, domains, members, assignments, onRefetch }: MissionFieldworkTabProps) {
   const { profile } = useAuth()
-  const { assessments: myAssessments, loading, error, refetch } = useAuditorAssessments(mission.id)
+  const { assessments: myAssessments, loading, error, refetch, patchLocal } = useAuditorAssessments(mission.id)
   const { assessments: allSubmitted } = useReviewAssessments(mission.id)
 
   const isLead = profile?.id === mission.lead_auditor_user?.id
@@ -74,7 +74,7 @@ export function MissionFieldworkTab({ mission, domains, members, assignments, on
     const returns = statusEvents.filter((e) => e.event_type === 'returned_to_fieldwork')
     return returns.length > 0 ? returns[returns.length - 1] : null
   }, [statusEvents])
-  const state = useFieldworkState(assessments, refetch, mission.workflow_version ?? 'audit')
+  const state = useFieldworkState(assessments, refetch, patchLocal, mission.workflow_version ?? 'audit')
   const [reviewTransition, setReviewTransition] = useState<string | null>(null)
   const [confirmLaunch, setConfirmLaunch] = useState(false)
   const [launching, setLaunching] = useState(false)
@@ -192,24 +192,10 @@ export function MissionFieldworkTab({ mission, domains, members, assignments, on
 
   const [showShortcutsHelp, setShowShortcutsHelp] = useState(false)
 
-  const canEditSelected = !!selectedAssessment && !isReviewerForSelected
-    && (selectedAssessment.status === 'draft' || selectedAssessment.status === 'rejected')
-
-  const triggerSave = useCallback(() => {
-    if (!selectedAssessment || !canEditSelected) return
-    void state.saveAssessment(selectedAssessment.id, {
-      evidence_notes: selectedAssessment.evidence_notes ?? '',
-      observations: selectedAssessment.observations ?? '',
-      conformity_level: selectedAssessment.conformity_level ?? null,
-    })
-  }, [selectedAssessment, canEditSelected, state])
-
-  const triggerSubmit = useCallback(() => {
-    if (!selectedAssessment) return
-    if (selectedAssessment.status === 'draft') {
-      void state.submitAssessment(selectedAssessment.id)
-    }
-  }, [selectedAssessment, state])
+  // Raccourcis : agir sur la saisie affichée, jamais sur la liste chargée (elle peut être en retard).
+  const formActionsRef = useRef<ControlFormActions | null>(null)
+  const triggerSave = useCallback(() => formActionsRef.current?.save(), [])
+  const triggerSubmit = useCallback(() => formActionsRef.current?.submit(), [])
 
   useFieldworkShortcuts({
     assessments,
@@ -340,6 +326,7 @@ export function MissionFieldworkTab({ mission, domains, members, assignments, on
         {selectedAssessment ? (
           <ControlWorkArea
             assessment={selectedAssessment}
+            actionsRef={formActionsRef}
             clientName={mission.client?.name ?? null}
             mode={state.mode}
             guidedStep={state.guidedStep}
