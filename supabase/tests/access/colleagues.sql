@@ -32,7 +32,7 @@ begin
   if m.id is null then raise exception 'Aucune mission avec trois évaluations'; end if;
   insert into ids values ('mission', m.id), ('cabinet', m.cabinet_id);
 
-  foreach v_who in array array['auditeur', 'chef', 'affectation', 'risques', 'redacteur', 'approbation', 'organisation', 'approbateur'] loop
+  foreach v_who in array array['auditeur', 'chef', 'affectation', 'risques', 'redacteur', 'approbation', 'organisation', 'partant', 'approbateur'] loop
     v_auth := gen_random_uuid(); v_user := gen_random_uuid();
     insert into auth.users (id, email, aud, role) values (v_auth, v_auth || '@collegue.test', 'authenticated', 'authenticated');
     insert into public.users (id, auth_id, organization_id, email, first_name, last_name, role)
@@ -143,6 +143,21 @@ begin
     insert into ids values ('preuve_' || v_who, v_id);
     insert into storage.objects (bucket_id, name) values ('documents', 'missions/' || pg_temp.id(v_who) || '/test-preuve');
   end loop;
+
+  -- Évaluation d'un auditeur qui quitte le cabinet, sur la mission clôturée.
+  insert into public.control_assessments (mission_id, control_id, auditor_id, status)
+    select pg_temp.id('mission_close'), control_id, pg_temp.id('partant'), 'approved' from public.control_assessments where id = a[1]
+    returning id into v_id;
+  insert into ids values ('evaluation_partant', v_id);
+  -- Mission qui démarre, et fiche client du cabinet pour les logos.
+  insert into public.missions (cabinet_id, client_id, framework_id, name, status, lead_auditor_id)
+    values (m.cabinet_id, m.client_id, m.framework_id, 'Test démarrage', 'initialization', pg_temp.id('chef')) returning id into v_id;
+  insert into ids values ('mission_debut', v_id);
+  select id into v_id from public.cabinet_clients where cabinet_id = m.cabinet_id limit 1;
+  if v_id is null then
+    insert into public.cabinet_clients (cabinet_id, client_org_id) values (m.cabinet_id, m.client_id) returning id into v_id;
+  end if;
+  insert into ids values ('fiche_client', v_id);
 
   -- Fournisseur : le client de la mission, évalué par le cabinet. Une évaluation en cours, une remise.
   insert into public.organization_relationships (actor_org_id, target_org_id, nature, status)
@@ -298,6 +313,20 @@ insert into essais (qui, quoi, attendu, sql) values
   ('auditeur', 'pointer un document vers un autre fichier', 'refus', $q$update public.documents set file_path = 'y' where id = pg_temp.id('preuve_mission')$q$),
   ('approbateur', 'fournisseur : supprimer sa preuve pendant son auto-évaluation', 'permis', $q$delete from storage.objects where name = 'vendor-assessments/' || pg_temp.id('fournisseur_self_assessment') || '/x/test-preuve'$q$),
   ('approbateur', 'fournisseur : supprimer sa preuve après remise', 'refus', $q$delete from storage.objects where name = 'vendor-assessments/' || pg_temp.id('fournisseur_soumise') || '/x/test-preuve'$q$),
+  -- Phases de mission et portail (00393)
+  ('serveur', 'planifier une mission sans questionnaire', 'permis', $q$update public.missions set status = 'planning' where id = pg_temp.id('mission_debut')$q$),
+  ('serveur', 'démarrer les travaux avant la fin de la planification', 'permis', $q$update public.missions set status = 'fieldwork' where id = pg_temp.id('mission_debut')$q$),
+  ('serveur', 'passer en revue interne', 'permis', $q$update public.missions set status = 'internal_review' where id = pg_temp.id('mission')$q$),
+  ('serveur', 'clôturer sans revue', 'refus', $q$update public.missions set status = 'closure' where id = pg_temp.id('mission')$q$),
+  ('serveur', 'envoyer au client sans revue interne', 'refus', $q$update public.missions set status = 'client_review' where id = pg_temp.id('mission')$q$),
+  ('serveur', 'rouvrir une mission clôturée', 'permis', $q$update public.missions set status = 'fieldwork' where id = pg_temp.id('mission_close')$q$),
+  ('serveur', 'placer une démonstration dans sa phase', 'permis', $q$update public.missions set status = 'closure', is_demo = true where id = pg_temp.id('mission_debut')$q$),
+  ('chef', 'clôturer sans passer par le serveur', 'refus', $q$update public.missions set status = 'closure' where id = pg_temp.id('mission')$q$),
+  ('approbateur', 'lire une évaluation pendant les travaux', 'refus', $q$select 1 from public.control_assessments where id = pg_temp.id('soumis')$q$),
+  ('approbateur', 'lire une évaluation après la clôture', 'permis', $q$select 1 from public.control_assessments where id = pg_temp.id('evaluation_partant')$q$),
+  ('serveur', 'supprimer un auditeur sans perdre ses évaluations', 'permis', $q$delete from public.users where id = pg_temp.id('partant'); select 1 from public.control_assessments where id = pg_temp.id('evaluation_partant') and auditor_id is null$q$),
+  ('auditeur', 'déposer le logo d''un client de son cabinet', 'permis', $q$insert into storage.objects (bucket_id, name) values ('client-branding', 'client-logos/' || pg_temp.id('fiche_client') || '/test')$q$),
+  ('seul', 'déposer le logo du client d''un autre cabinet', 'refus', $q$insert into storage.objects (bucket_id, name) values ('client-branding', 'client-logos/' || pg_temp.id('fiche_client') || '/test')$q$),
   -- Serveur (Edge Functions)
   ('serveur', 'supprimer un risque revu', 'permis', $q$delete from public.risk_scenarios where id = pg_temp.id('risque_revu')$q$),
   ('serveur', 'changer le statut', 'permis', $q$update public.control_assessments set status = 'approved' where id = pg_temp.id('soumis')$q$),
