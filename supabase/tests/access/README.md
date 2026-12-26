@@ -15,4 +15,4 @@ bash scripts/test-access.sh --selftest
 ## Non couvert
 
 - Fonctions qui contrôlent l'identité mais pas l'organisation passée en paramètre : l'inventaire repère seulement l'absence totale de contrôle.
-- Edge Functions.
+- Edge Functions : voir `supabase/tests/edge`.
