@@ -141,27 +141,22 @@ export function useMissionDocuments(missionId: string | undefined, controlId?: s
   }, [missionId, controlId, profile, refetch, toast, filesApiFlag.enabled])
 
   const deleteDocument = useCallback(async (docId: string, filePath: string): Promise<boolean> => {
-    // 1. Delete from Storage
-    const { error: storageErr } = await supabase.storage.from('documents').remove([filePath])
-    if (storageErr) console.error('deleteDocument storage:', storageErr.message)
-
-    // 2. Delete from table
-    const session = await supabase.auth.getSession()
-    const token = session.data.session?.access_token
-    const res = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/rest/v1/documents?id=eq.${docId}`, {
-      method: 'DELETE',
-      headers: {
-        'apikey': import.meta.env.VITE_SUPABASE_ANON_KEY,
-        'Authorization': `Bearer ${token}`,
-        'Prefer': 'return=minimal',
-      },
-    })
-
-    if (!res.ok) {
-      const detail = await res.text()
-      console.error('deleteDocument table:', detail)
-      toast.error('Impossible de supprimer le document')
+    // La ligne d'abord : si la base refuse, le fichier reste intact.
+    const { data: deleted, error: rowErr } = await supabase
+      .from('documents').delete().eq('id', docId).select('id')
+    if (rowErr || (deleted ?? []).length === 0) {
+      console.error('deleteDocument table:', rowErr?.message ?? 'aucune ligne supprimée')
+      toast.error('Suppression refusée', { description: 'Une preuve ne se supprime plus une fois la mission clôturée.' })
       return false
+    }
+
+    // Le fichier ensuite, seulement si aucun autre document ne l'utilise.
+    const { count, error: countErr } = await supabase
+      .from('documents').select('id', { count: 'exact', head: true }).eq('file_path', filePath)
+    if (countErr) console.error('deleteDocument count:', countErr.message)
+    if (!countErr && count === 0) {
+      const { error: storageErr } = await supabase.storage.from('documents').remove([filePath])
+      if (storageErr) console.error('deleteDocument storage:', storageErr.message)
     }
 
     toast.success('Document supprimé')
