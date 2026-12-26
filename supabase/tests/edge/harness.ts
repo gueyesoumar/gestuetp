@@ -15,6 +15,8 @@ export interface Persona {
   /** Entité à laquelle la mission appartient ; « ent » est celle visée par les appels. */
   missionEntity: string
   aal: 'aal1' | 'aal2'
+  /** Réponse du contrôle de budget d'IA ; « ok » par défaut. */
+  aiGate?: string
   /** Colonnes à forcer sur les lignes lues, par exemple le statut de la mission. */
   row?: Record<string, unknown>
 }
@@ -72,6 +74,7 @@ function answer(p: Persona, url: URL, body: string): unknown[] | Record<string, 
   if (path.includes('/rpc/get_subsidiary_ids') || path.includes('/rpc/get_entity_descendants')) return p.rowsOrg === 'org' ? ['ent'] : []
   if (path.includes('/rpc/verify_probative_chain')) return [{ ok: true, checked: 1, broken_seq: null }]
   if (path.includes('/rpc/entitlement_allows')) return true
+  if (path.includes('/rpc/ai_usage_gate')) return p.aiGate ?? 'ok'
   if (path.includes('/rpc/')) return null
   const table = path.split('/').pop() ?? ''
   const r = row(p, table, table === 'users' && url.searchParams.has('auth_id'))
@@ -150,7 +153,7 @@ async function send(port: number, p: Persona, c: Call): Promise<{ status: number
   for (let i = 0; i < 120; i++) {
     try {
       const r = await fetch(`http://127.0.0.1:${port}/`, { method: 'POST', headers, body: c.form ?? JSON.stringify(c.body ?? {}), signal: AbortSignal.timeout(15_000) })
-      return { status: r.status, text: (await r.text()).slice(0, 160) }
+      return { status: r.status, text: (await r.text()).slice(0, 400) }
     } catch (e) {
       if (e instanceof DOMException) return { status: 0, text: 'sans réponse' }
       await new Promise((ok) => setTimeout(ok, 150))

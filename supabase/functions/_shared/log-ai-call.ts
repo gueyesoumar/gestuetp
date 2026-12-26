@@ -44,7 +44,16 @@ export function estimateCostUsd(model: string | null, inputTokens: number | null
   return Math.round((inputCost + outputCost) * 1_000_000) / 1_000_000
 }
 
-export async function logAiCall(params: LogAiCallParams): Promise<void> {
+/** Journalise l'appel sans bloquer la réponse. Le budget en dépend : l'écriture doit survivre à la fin de la requête. */
+export function logAiCall(params: LogAiCallParams): Promise<void> {
+  const task = writeAiCall(params)
+  // API propre à Supabase Edge, absente des types Deno.
+  const runtime = (globalThis as { EdgeRuntime?: { waitUntil?: (p: Promise<void>) => void } }).EdgeRuntime
+  runtime?.waitUntil?.(task)
+  return task
+}
+
+async function writeAiCall(params: LogAiCallParams): Promise<void> {
   try {
     const cost = estimateCostUsd(params.model, params.input_tokens, params.output_tokens)
     const truncated = params.error_message?.slice(0, 500) ?? null

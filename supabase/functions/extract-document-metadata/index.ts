@@ -3,6 +3,7 @@ import { corsHeaders } from '../_shared/cors.ts'
 import { logAiCall } from '../_shared/log-ai-call.ts'
 import { CLAUDE_SONNET } from '../_shared/models.ts'
 import { authenticateCaller } from '../_shared/auth.ts'
+import { requireMissionTeam } from '../_shared/mission-team.ts'
 import { guardAiExposure } from '../_shared/ai-gate.ts'
 
 /**
@@ -177,15 +178,9 @@ Deno.serve(async (req) => {
     }
     const doc = docData as DocRow
 
-    // Cloisonnement : le document doit appartenir à une mission du cabinet de l'appelant.
-    const { data: mission } = await admin
-      .from('missions')
-      .select('cabinet_id')
-      .eq('id', doc.mission_id)
-      .single()
-    if (!mission || mission.cabinet_id !== caller.organization_id) {
-      return jsonResponse({ error: 'Accès interdit à ce document' }, 403)
-    }
+    // Cloisonnement : réservé à l'équipe de la mission du document.
+    const team = await requireMissionTeam(admin, caller, doc.mission_id)
+    if (!team.ok) return jsonResponse({ error: team.message }, team.status)
 
     // Idempotent : déjà extrait
     if (doc.ai_extracted_at) {
@@ -197,13 +192,7 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: 'Document sans anthropic_file_id' }, 400)
     }
 
-    // 2. Kill switch cabinet
-    const { data: missionData } = await admin
-      .from('missions')
-      .select('cabinet_id')
-      .eq('id', doc.mission_id)
-      .maybeSingle()
-    const cabinetId = (missionData as { cabinet_id?: string } | null)?.cabinet_id ?? null
+    const cabinetId = team.cabinetId
 
     // Garde d'exposition IA (P2) : kill-switch + scellement F6. Le contenu du document
     // (file_id) a déjà été filtré par la politique au téléversement dans ai-documents.
@@ -214,7 +203,8 @@ Deno.serve(async (req) => {
       text: EXTRACT_PROMPT,
       destination: `anthropic:${MODEL}`,
       functionName: 'extract-document-metadata',
-      actorUserId: (caller as { id?: string | null }).id ?? null,
+      actorUserId: caller.id,
+      usage: 'automatic',
       targetType: 'document',
       targetId: doc.id,
     })
@@ -252,7 +242,7 @@ Deno.serve(async (req) => {
         input_tokens: null, output_tokens: null, success: false,
         error_message: `${claudeRes.status}: ${errText.slice(0, 200)}`,
         duration_ms: Date.now() - startedAt,
-        mission_id: doc.mission_id, organization_id: cabinetId, user_id: null,
+        mission_id: doc.mission_id, organization_id: cabinetId, user_id: caller.id,
       })
       return jsonResponse({ error: 'Extraction impossible' }, 502)
     }
@@ -271,7 +261,7 @@ Deno.serve(async (req) => {
         input_tokens: usage.input_tokens ?? null, output_tokens: usage.output_tokens ?? null,
         success: false, error_message: 'no_tool_use',
         duration_ms: Date.now() - startedAt,
-        mission_id: doc.mission_id, organization_id: cabinetId, user_id: null,
+        mission_id: doc.mission_id, organization_id: cabinetId, user_id: caller.id,
       })
       return jsonResponse({ error: 'Réponse IA invalide' }, 502)
     }
@@ -301,7 +291,7 @@ Deno.serve(async (req) => {
       admin, function_name: 'extract-document-metadata', model: data.model ?? MODEL,
       input_tokens: usage.input_tokens ?? null, output_tokens: usage.output_tokens ?? null,
       success: true, duration_ms: Date.now() - startedAt,
-      mission_id: doc.mission_id, organization_id: cabinetId, user_id: null,
+      mission_id: doc.mission_id, organization_id: cabinetId, user_id: caller.id,
     })
 
     return jsonResponse({ success: true, document_id: doc.id })

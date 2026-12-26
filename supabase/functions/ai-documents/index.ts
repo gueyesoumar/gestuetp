@@ -4,7 +4,8 @@ import { corsHeaders } from '../_shared/cors.ts'
 import { getClientContext } from '../_shared/client-context.ts'
 import { logAiCall } from '../_shared/log-ai-call.ts'
 import { CLAUDE_SONNET } from '../_shared/models.ts'
-import { authenticateCaller, sameCabinet, ACCESS_DENIED, type CallerProfile } from '../_shared/auth.ts'
+import { authenticateCaller, ACCESS_DENIED, type CallerProfile } from '../_shared/auth.ts'
+import { requireMissionTeam } from '../_shared/mission-team.ts'
 import { guardAiExposure } from '../_shared/ai-gate.ts'
 // @deno-types="npm:@types/mammoth"
 import mammoth from 'npm:mammoth@1.6.0'
@@ -88,15 +89,14 @@ Deno.serve(async (req) => {
 })
 
 // -- CLOISONNEMENT ---------------------------------------------------------
-// Verifie qu'une mission appartient au cabinet de l'appelant.
-async function callerOwnsMission(
+// Vérifie que l'appelant fait partie de l'équipe de la mission.
+async function callerInTeam(
   admin: ReturnType<typeof createClient>,
   caller: CallerProfile,
   missionId: string | null | undefined,
 ): Promise<boolean> {
   if (!missionId) return false
-  const { data: m } = await admin.from('missions').select('cabinet_id').eq('id', missionId).maybeSingle()
-  return sameCabinet(caller, (m as { cabinet_id?: string } | null)?.cabinet_id)
+  return (await requireMissionTeam(admin, caller, missionId)).ok
 }
 
 // -- UPLOAD ------------------------------------------------------------------
@@ -122,7 +122,7 @@ async function handleUpload(
   if (docErr || !doc) return jsonResponse({ error: 'Document introuvable' }, 404)
 
   // Cloisonnement : le document doit appartenir a une mission du cabinet de l'appelant
-  if (!(await callerOwnsMission(admin, caller, (doc as { mission_id?: string }).mission_id))) {
+  if (!(await callerInTeam(admin, caller, (doc as { mission_id?: string }).mission_id))) {
     return jsonResponse({ error: ACCESS_DENIED }, 403)
   }
 
@@ -189,7 +189,8 @@ async function handleUpload(
     text: scanText,
     destination: 'anthropic:files-api',
     functionName: 'ai-documents',
-    actorUserId: (caller as { id?: string | null }).id ?? null,
+    actorUserId: caller.id,
+    usage: 'none',
     targetType: 'document',
     targetId: document_id,
   })
@@ -292,8 +293,6 @@ async function handleDelete(
   body: { document_id?: string; file_id?: string },
   caller: CallerProfile,
 ): Promise<Response> {
-  let fileId = body.file_id
-
   // Cloisonnement : on resout TOUJOURS le document parent (par id ou par
   // anthropic_file_id) pour verifier qu'il appartient au cabinet de l'appelant.
   const docQuery = admin
@@ -304,11 +303,12 @@ async function handleDelete(
     : await docQuery.eq('anthropic_file_id', body.file_id ?? '').maybeSingle()
 
   if (!ownerDoc) return jsonResponse({ error: 'Document introuvable' }, 404)
-  if (!(await callerOwnsMission(admin, caller, (ownerDoc as { mission_id?: string }).mission_id))) {
+  if (!(await callerInTeam(admin, caller, (ownerDoc as { mission_id?: string }).mission_id))) {
     return jsonResponse({ error: ACCESS_DENIED }, 403)
   }
 
-  if (!fileId) fileId = (ownerDoc as { anthropic_file_id?: string }).anthropic_file_id ?? undefined
+  // Toujours le fichier du document vérifié, jamais un identifiant fourni par l'appelant.
+  const fileId = (ownerDoc as { anthropic_file_id?: string | null }).anthropic_file_id
 
   if (!fileId) return jsonResponse({ error: 'file_id ou document_id requis' }, 400)
 
@@ -357,7 +357,7 @@ async function handleAnalyze(
   },
   caller: CallerProfile,
 ): Promise<Response> {
-  const { file_ids, prompt, model, max_tokens, mission_id, control_code, control_name, domain } = body
+  const { file_ids, prompt, mission_id, control_code, control_name, domain } = body
 
   if (!file_ids?.length || !prompt) {
     return jsonResponse({ error: 'file_ids et prompt requis' }, 400)
@@ -380,9 +380,9 @@ async function handleAnalyze(
     return jsonResponse({ error: ACCESS_DENIED }, 403)
   }
   const missionIds = [...new Set(docRows.map((d) => d.mission_id).filter(Boolean))]
-  const { data: ownedMissions } = await admin.from('missions').select('id, cabinet_id').in('id', missionIds)
-  const owned = (ownedMissions ?? []) as Array<{ id: string; cabinet_id: string }>
-  if (owned.length !== missionIds.length || !owned.every((m) => sameCabinet(caller, m.cabinet_id))) {
+  const checks = await Promise.all(missionIds.map((id) => requireMissionTeam(admin, caller, id)))
+  const owned = checks.flatMap((c) => (c.ok ? [c.cabinetId] : []))
+  if (owned.length === 0 || owned.length !== checks.length) {
     return jsonResponse({ error: ACCESS_DENIED }, 403)
   }
 
@@ -403,7 +403,7 @@ async function handleAnalyze(
   }
 
   // Le mission_id de contexte (pour enrichir le prompt) doit lui aussi appartenir au cabinet
-  if (mission_id && !missionIds.includes(mission_id) && !(await callerOwnsMission(admin, caller, mission_id))) {
+  if (mission_id && !missionIds.includes(mission_id) && !(await callerInTeam(admin, caller, mission_id))) {
     return jsonResponse({ error: ACCESS_DENIED }, 403)
   }
 
@@ -413,19 +413,21 @@ async function handleAnalyze(
     if (ctx) enrichedPrompt = `${ctx}\n\n${prompt}`
   }
 
-  const usedModel = model ?? CLAUDE_SONNET
-  const cabinetIdForLog = owned[0]?.cabinet_id ?? null
+  // Modèle et longueur fixés par le serveur : ils déterminent le coût.
+  const usedModel = CLAUDE_SONNET
+  const cabinetIdForLog = owned[0]
 
   // Garde d'exposition IA (P2) : kill-switch + détection + consentement + politique + caviardage + scellement F6.
   // Porte sur le prompt textuel ; le contenu des fichiers (file_id) a déjà été filtré au téléversement.
   const gate = await guardAiExposure({
     admin,
     cabinetId: cabinetIdForLog,
-    missionId: mission_id ?? null,
+    missionId: mission_id ?? missionIds[0],
     text: enrichedPrompt,
     destination: `anthropic:${usedModel}`,
     functionName: 'ai-documents',
-    actorUserId: (caller as { id?: string | null }).id ?? null,
+    actorUserId: caller.id,
+    usage: 'interactive',
     targetType: 'mission',
     targetId: mission_id ?? null,
   })
@@ -454,7 +456,7 @@ async function handleAnalyze(
       signal: claudeController.signal,
       body: JSON.stringify({
         model: usedModel,
-        max_tokens: max_tokens ?? 4096,
+        max_tokens: 4096,
         messages: [{ role: 'user', content }],
       }),
     })
@@ -470,7 +472,7 @@ async function handleAnalyze(
     if (errText.includes('file_not_found')) userMessage = 'Un des fichiers a expiré. Veuillez le re-uploader.'
     if (errText.includes('too_large')) userMessage = 'Les documents sont trop volumineux pour une seule analyse.'
 
-    void logAiCall({ admin, function_name: 'ai-documents', model: usedModel, input_tokens: null, output_tokens: null, success: false, error_message: `${claudeRes.status}: ${userMessage}`, duration_ms: Date.now() - startedAt, mission_id: mission_id ?? null, organization_id: cabinetIdForLog, user_id: null })
+    void logAiCall({ admin, function_name: 'ai-documents', model: usedModel, input_tokens: null, output_tokens: null, success: false, error_message: `${claudeRes.status}: ${userMessage}`, duration_ms: Date.now() - startedAt, mission_id: mission_id ?? null, organization_id: cabinetIdForLog, user_id: caller.id })
     return jsonResponse({ error: userMessage }, 502)
   }
 
@@ -478,7 +480,7 @@ async function handleAnalyze(
   const text = data.content?.[0]?.text ?? ''
   const usage = data.usage ?? {}
 
-  void logAiCall({ admin, function_name: 'ai-documents', model: data.model ?? usedModel, input_tokens: usage.input_tokens ?? null, output_tokens: usage.output_tokens ?? null, success: true, duration_ms: Date.now() - startedAt, mission_id: mission_id ?? null, organization_id: cabinetIdForLog, user_id: null })
+  void logAiCall({ admin, function_name: 'ai-documents', model: data.model ?? usedModel, input_tokens: usage.input_tokens ?? null, output_tokens: usage.output_tokens ?? null, success: true, duration_ms: Date.now() - startedAt, mission_id: mission_id ?? null, organization_id: cabinetIdForLog, user_id: caller.id })
 
   return jsonResponse({
     text,

@@ -7,7 +7,7 @@ import { RULES, type Rule } from './rights.ts'
 import { SCENARIOS } from './scenarios.ts'
 
 /** « isolé » : refusé ou introuvable. « invalide » : rejeté (400). Aucun des deux n'écrit. */
-type Want = 'refusé' | 'isolé' | 'accepté' | 'invalide' | '401'
+type Want = 'refusé' | 'isolé' | 'accepté' | 'invalide' | 'retenu' | '401'
 interface Job { fn: string; label: string; persona: Persona; call: Call; want: Want; itemized?: boolean; text?: string }
 
 const [root, configPath, filter] = Deno.args
@@ -47,6 +47,7 @@ function jobsFor(fn: string, rule: Rule): Job[] {
 function verdict(j: Job, o: Outcome): boolean {
   if (o.status === 0) return false
   if (j.want === '401') return o.status === 401 && o.writes.length === 0 && (!j.text || o.text.includes(j.text))
+  if (j.want === 'retenu') return !!j.text && o.text.includes(j.text)
   if (j.want === 'invalide') return o.status === 400 && o.writes.length === 0
   const denied = (j.want === 'isolé' && o.status === 404) || o.status === 401 || o.status === 403
   if (j.want === 'accepté') return !denied
@@ -68,7 +69,7 @@ const present = [...Deno.readDirSync(root)].filter((d) => d.isDirectory && !d.na
 const gaps = inventory(present)
 const jobs: Job[] = present.filter((fn) => RULES[fn]).flatMap((fn) => jobsFor(fn, RULES[fn]))
 for (const s of SCENARIOS) {
-  if (present.includes(s.fn)) jobs.push({ fn: s.fn, label: s.label, persona: { ...INSIDER, ...s.persona }, call: s.call, want: s.want })
+  if (present.includes(s.fn)) jobs.push({ fn: s.fn, label: s.label, persona: { ...INSIDER, ...s.persona }, call: s.call, want: s.want, text: s.text })
 }
 const selected = filter ? jobs.filter((j) => filter.split(',').includes(j.fn)) : jobs
 const outcomes = await pool(selected, 8, async (j) => (await run(root, j.fn, j.persona, [j.call]))[0])

@@ -3,6 +3,7 @@ import { X, Upload, Loader2, Sparkles, Check, AlertCircle, FileImage } from 'luc
 import { supabase } from '../../../lib/supabase'
 import { ErrorAlert } from '../../../components/ui/ErrorAlert'
 import type { ClientContactInsert } from '../../../types/database.types'
+import { aiSkipNotice, isAiSkip } from '../aiSkip'
 
 interface ExtractedActor {
   name: string
@@ -55,14 +56,14 @@ export function OrgChartImportModal({ missionId, onAdd, onClose }: OrgChartImpor
     const token = session.data.session?.access_token
     const baseUrl = import.meta.env.VITE_SUPABASE_URL
 
-    let result: { actors?: ExtractedActor[]; error?: string }
+    let result: { actors?: ExtractedActor[]; error?: string; skipped_reason?: string }
     try {
       const res = await fetch(`${baseUrl}/functions/v1/extract-org-chart-actors`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` },
         body: fd,
       })
-      result = await res.json() as { actors?: ExtractedActor[]; error?: string }
+      result = await res.json() as { actors?: ExtractedActor[]; error?: string; skipped_reason?: string }
       if (!res.ok) {
         setError(result.error ?? 'Erreur d’extraction')
         setExtracting(false)
@@ -71,6 +72,12 @@ export function OrgChartImportModal({ missionId, onAdd, onClose }: OrgChartImpor
     } catch (err) {
       console.error('extract-org-chart-actors:', err)
       setError('Erreur réseau ou serveur')
+      setExtracting(false)
+      return
+    }
+
+    if (isAiSkip(result.skipped_reason)) {
+      setError(aiSkipNotice(result.skipped_reason).message)
       setExtracting(false)
       return
     }
