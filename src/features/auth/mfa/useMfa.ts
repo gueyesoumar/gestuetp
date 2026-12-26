@@ -1,11 +1,18 @@
 import { useState, useCallback } from 'react'
 import { supabase } from '../../../lib/supabase'
 import { preAuthEdition } from '../../../lib/product'
+import { checkTotpCode, mfaIssuer } from './totp'
+import type { TotpCheck } from './totp'
 
 // Nom affiché comme émetteur dans l'app d'authentification (au lieu de la Site URL
 // par défaut de gotrue). Le produit est Gëstu ETP (Comply n'est qu'un module) ;
 // l'édition régulateur est brandée Gëstu Regul (résolue par hostname/env pré-auth).
-const MFA_ISSUER = preAuthEdition() === 'regul' ? 'Gëstu Regul' : 'Gëstu ETP'
+const MFA_ISSUER = mfaIssuer(preAuthEdition(), window.location.hostname)
+
+const CHECK_ERRORS: Record<Exclude<TotpCheck, 'valid'>, string> = {
+  invalid: 'Code invalide ou expiré.',
+  unavailable: 'Vérification indisponible. Réessayez dans un instant.',
+}
 
 // Encapsule les appels MFA de Supabase (TOTP). Le secret n'existe que côté
 // Supabase (gotrue) ; on ne manipule ici que des identifiants de facteur.
@@ -27,22 +34,9 @@ export interface UseMfa {
   error: string | null
   enrollTotp: (friendlyName?: string) => Promise<TotpEnrollment | null>
   verifyCode: (factorId: string, code: string) => Promise<boolean>
-  getVerifiedTotpId: () => Promise<string | null>
+  verifyAnyFactor: (code: string) => Promise<boolean>
   listTotpFactors: () => Promise<TotpFactor[]>
   removeFactor: (factorId: string, code: string) => Promise<boolean>
-}
-
-// Prouve la possession d'un facteur conservé en vérifiant un code TOTP frais
-// contre l'un d'eux (step-up avant retrait). Seul le facteur dont le secret
-// génère ce code réussit ; les autres échouent silencieusement.
-async function proveControl(factors: TotpFactor[], code: string): Promise<boolean> {
-  for (const f of factors) {
-    const { data: ch, error: e1 } = await supabase.auth.mfa.challenge({ factorId: f.id })
-    if (e1 || !ch) continue
-    const { error: e2 } = await supabase.auth.mfa.verify({ factorId: f.id, challengeId: ch.id, code })
-    if (!e2) return true
-  }
-  return false
 }
 
 export function useMfa(): UseMfa {
@@ -92,9 +86,21 @@ export function useMfa(): UseMfa {
     } finally { setBusy(false) }
   }, [])
 
-  const getVerifiedTotpId = useCallback(async (): Promise<string | null> => {
-    const { data } = await supabase.auth.mfa.listFactors()
-    return (data?.totp ?? [])[0]?.id ?? null
+  // Connexion : le code peut venir de n'importe lequel des authentificateurs du compte.
+  const verifyAnyFactor = useCallback(async (code: string): Promise<boolean> => {
+    setError(null); setBusy(true)
+    try {
+      const { data, error: err } = await supabase.auth.mfa.listFactors()
+      if (err) console.error('MFA list:', err.message)
+      const result = await checkTotpCode(supabase.auth.mfa, (data?.totp ?? []).map((f) => f.id), code)
+      if (result === 'valid') return true
+      setError(CHECK_ERRORS[result])
+      return false
+    } catch (e) {
+      console.error('MFA verify:', e instanceof Error ? e.message : String(e))
+      setError('Une erreur est survenue. Réessayez.')
+      return false
+    } finally { setBusy(false) }
   }, [])
 
   const listTotpFactors = useCallback(async (): Promise<TotpFactor[]> => {
@@ -124,8 +130,8 @@ export function useMfa(): UseMfa {
       }
       // Step-up : prouver la possession d'un facteur CONSERVÉ (jamais celui retiré).
       const kept = verified.filter((f) => f.id !== factorId)
-      const proven = await proveControl(kept, code)
-      if (!proven) { setError('Code invalide ou expiré.'); return false }
+      const proof = await checkTotpCode(supabase.auth.mfa, kept.map((f) => f.id), code)
+      if (proof !== 'valid') { setError(CHECK_ERRORS[proof]); return false }
 
       const { error: err } = await supabase.auth.mfa.unenroll({ factorId })
       if (err) {
@@ -141,5 +147,5 @@ export function useMfa(): UseMfa {
     } finally { setBusy(false) }
   }, [])
 
-  return { busy, error, enrollTotp, verifyCode, getVerifiedTotpId, listTotpFactors, removeFactor }
+  return { busy, error, enrollTotp, verifyCode, verifyAnyFactor, listTotpFactors, removeFactor }
 }
