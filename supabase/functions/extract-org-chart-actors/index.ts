@@ -2,7 +2,8 @@ import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { logAiCall } from '../_shared/log-ai-call.ts'
 import { CLAUDE_SONNET } from '../_shared/models.ts'
-import { authenticateCaller, ACCESS_DENIED } from '../_shared/auth.ts'
+import { authenticateCaller } from '../_shared/auth.ts'
+import { requireMissionTeam } from '../_shared/mission-team.ts'
 import { guardAiExposure } from '../_shared/ai-gate.ts'
 
 /**
@@ -62,15 +63,9 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: 'mission_id requis' }, 400)
     }
 
-    // Cloisonnement : la mission doit appartenir au cabinet de l'appelant.
-    const { data: mission } = await admin
-      .from('missions')
-      .select('id, cabinet_id')
-      .eq('id', missionId)
-      .single()
-    if (!mission || mission.cabinet_id !== caller.organization_id) {
-      return jsonResponse({ error: ACCESS_DENIED }, 403)
-    }
+    // Cloisonnement : réservé à l'équipe de la mission.
+    const team = await requireMissionTeam(admin, caller, missionId)
+    if (!team.ok) return jsonResponse({ error: team.message }, team.status)
     const file = formData.get('file')
     if (!(file instanceof File)) return jsonResponse({ error: 'fichier requis' }, 400)
     if (file.size > MAX_FILE_SIZE) {
@@ -89,12 +84,13 @@ Deno.serve(async (req) => {
     // pas inspectable côté edge → inspection de contenu + gating par consentement reportés au P3.
     const gate = await guardAiExposure({
       admin,
-      cabinetId: mission.cabinet_id,
+      cabinetId: team.cabinetId,
       missionId,
       text: buildPrompt(),
       destination: `anthropic:${MODEL}`,
       functionName: 'extract-org-chart-actors',
-      actorUserId: (caller as { id?: string | null }).id ?? null,
+      actorUserId: caller.id,
+      usage: 'interactive',
       targetType: 'mission',
       targetId: missionId,
     })
@@ -151,10 +147,10 @@ Deno.serve(async (req) => {
         admin, function_name: 'extract-org-chart-actors', model: MODEL,
         input_tokens: null, output_tokens: null, success: false,
         error_message: `${claudeRes.status}`, duration_ms: Date.now() - startedAt,
-        organization_id: mission.cabinet_id, mission_id: missionId, user_id: caller.id,
+        organization_id: team.cabinetId, mission_id: missionId, user_id: caller.id,
       })
       await cleanupFile(anthropicKey, fileId)
-      return jsonResponse({ error: `Erreur Claude (${claudeRes.status})` }, 502)
+      return jsonResponse({ error: "L'IA est momentanément indisponible. Réessayez plus tard." }, 502)
     }
 
     const claudeData = await claudeRes.json()
@@ -166,7 +162,7 @@ Deno.serve(async (req) => {
       input_tokens: claudeData.usage?.input_tokens ?? null,
       output_tokens: claudeData.usage?.output_tokens ?? null,
       success: true, duration_ms: Date.now() - startedAt,
-      organization_id: mission.cabinet_id, mission_id: missionId, user_id: caller.id,
+      organization_id: team.cabinetId, mission_id: missionId, user_id: caller.id,
     })
 
     // 3. Cleanup Anthropic file

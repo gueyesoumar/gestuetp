@@ -3,7 +3,8 @@ import { logAiCall } from '../_shared/log-ai-call.ts'
 import { getClientContext } from '../_shared/client-context.ts'
 import { CLAUDE_SONNET } from '../_shared/models.ts'
 import { corsHeaders } from '../_shared/cors.ts'
-import { authenticateCaller, sameCabinet, ACCESS_DENIED } from '../_shared/auth.ts'
+import { authenticateCaller } from '../_shared/auth.ts'
+import { requireMissionTeam } from '../_shared/mission-team.ts'
 import { guardAiExposure } from '../_shared/ai-gate.ts'
 
 /**
@@ -160,6 +161,9 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: 'mission_id et questions requis' }, 400)
     }
 
+    const team = await requireMissionTeam(admin, caller, mission_id)
+    if (!team.ok) return jsonResponse({ error: team.message }, team.status)
+
     // 1. Mission + cabinet + kill switch
     const { data: missionData } = await admin
       .from('missions')
@@ -177,12 +181,6 @@ Deno.serve(async (req) => {
     } | null
 
     if (!mission) return jsonResponse({ error: 'Mission introuvable' }, 404)
-
-    // Cloisonnement : la mission doit appartenir au cabinet de l'appelant
-    // (bloque toute lecture des documents/preuves ET toute écriture du cache IA)
-    if (!sameCabinet(caller, mission.cabinet_id)) {
-      return jsonResponse({ error: ACCESS_DENIED }, 403)
-    }
 
     // 2. Documents + métadonnées Passe 1 — chargés AVANT le check de cache
     // pour pouvoir détecter les docs en attente de Passe 1 et invalider le
@@ -316,6 +314,7 @@ Deno.serve(async (req) => {
       destination: `anthropic:${CLAUDE_SONNET}`,
       functionName: 'smart-questionnaire',
       actorUserId: caller.id,
+      usage: 'interactive',
       targetType: 'mission',
       targetId: mission_id,
     })

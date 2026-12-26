@@ -3,6 +3,8 @@ import { corsHeaders } from '../_shared/cors.ts'
 import { logAiCall } from '../_shared/log-ai-call.ts'
 import { authenticateCaller } from '../_shared/auth.ts'
 import { hasCabinetPerm } from '../_shared/cabinet-permissions.ts'
+import { isAiEnabled } from '../_shared/ai-guard.ts'
+import { AI_LIMIT_MESSAGES, checkAiLimit } from '../_shared/ai-budget.ts'
 import { CLAUDE_SONNET } from '../_shared/models.ts'
 
 /**
@@ -32,6 +34,9 @@ Deno.serve(async (req) => {
 
     const { title, dimension_label, framework } = await req.json() as { title?: string; dimension_label?: string; framework?: string }
     if (!title?.trim()) return json({ error: 'Intitulé requis' }, 400)
+    if (!(await isAiEnabled(admin, caller.organization_id))) return json({ error: "L'IA est désactivée pour votre organisation." }, 403)
+    const limit = await checkAiLimit(admin, caller.organization_id, caller.id, 'interactive')
+    if (limit) return json({ error: AI_LIMIT_MESSAGES[limit] }, 429)
 
     const prompt = `Tu es un expert en gouvernance de la sécurité de l'information. Rédige une POLITIQUE complète, concrète et prête à réviser, en français.
 

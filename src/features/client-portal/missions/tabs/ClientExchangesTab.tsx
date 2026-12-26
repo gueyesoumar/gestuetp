@@ -1,4 +1,4 @@
-import { Sparkles } from 'lucide-react'
+import { ClipboardList } from 'lucide-react'
 import { useAuth } from '../../../../hooks/useAuth'
 import { useFeatureFlag } from '../../../../hooks/useFeatureFlag'
 import { useMissionQuestionnaire } from '../../../missions/useMissionQuestionnaire'
@@ -18,6 +18,12 @@ interface Props {
   canContribute: boolean
   onRefetch: () => void
 }
+
+/**
+ * Pré-remplissage IA masqué : la fonction serveur est réservée à l'équipe de mission, donc toujours
+ * refusée à un contact client. À rouvrir avec un contrôle des documents que l'IA peut citer.
+ */
+const PREFILL_ENABLED = false
 
 export function ClientExchangesTab({ mission, canContribute }: Props): JSX.Element {
   const { profile } = useAuth()
@@ -60,6 +66,7 @@ export function ClientExchangesTab({ mission, canContribute }: Props): JSX.Eleme
         declinedCount={declinedCount}
         coveredControls={coveredControls}
         totalControls={totalControls}
+        aiEnabled={PREFILL_ENABLED}
         upload={upload}
         decline={decline}
       />
@@ -68,13 +75,13 @@ export function ClientExchangesTab({ mission, canContribute }: Props): JSX.Eleme
       {!smartInterviewFlag.loading && smartInterviewFlag.enabled && (
         <section>
           <div className="flex items-center gap-2 mb-3">
-            <Sparkles size={15} className="text-gold-500" />
-            <h3 className="text-sm font-bold">Questionnaire intelligent</h3>
+            <ClipboardList size={15} className="text-gold-500" />
+            <h3 className="text-sm font-bold">Questionnaire</h3>
           </div>
           {qLoading ? (
             <div className="bg-white border border-gray-200 rounded-xl p-5 text-center"><p className="text-xs text-gray-400">Chargement...</p></div>
           ) : instance && questions.length > 0 ? (
-            <SmartInterviewContainer missionId={mission.id} missionName={mission.name} questions={questions} instanceId={instance.id} userId={profile?.id ?? null} initialResponses={initialResponses} readOnly={!canContribute} documentsCount={documents.length} />
+            <SmartInterviewContainer missionId={mission.id} missionName={mission.name} questions={questions} instanceId={instance.id} userId={profile?.id ?? null} initialResponses={initialResponses} readOnly={!canContribute} documentsCount={documents.length} aiEnabled={PREFILL_ENABLED} />
           ) : (
             <div className="bg-white border border-gray-200 rounded-xl p-5 text-center"><p className="text-xs text-gray-400">Aucun questionnaire pour cette mission.</p></div>
           )}
