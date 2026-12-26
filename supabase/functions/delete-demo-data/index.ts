@@ -66,10 +66,12 @@ Deno.serve(async (req) => {
 
     const { data: profile, error: profileError } = await admin
       .from('users')
-      .select('id, organization_id')
+      .select('id, organization_id, is_active, role')
       .eq('auth_id', caller.id)
       .single()
     if (profileError || !profile?.organization_id) return json({ error: 'Profil introuvable' }, 403)
+    // La démo est réservée au personnel actif : ni contact client, ni compte désactivé.
+    if (!profile.is_active || profile.role === 'client') return json({ error: 'Accès refusé' }, 403)
     const cabinetId = (profile as { id: string; organization_id: string }).organization_id
     const ownerId = (profile as { id: string }).id
 

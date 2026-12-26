@@ -84,6 +84,11 @@ Deno.serve(async (req) => {
         { status: auth.status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
     }
     const caller = auth.profile
+    // Réservé au personnel : un contact client consommerait l'IA aux frais du cabinet.
+    if (caller.role === 'client') {
+      return new Response(JSON.stringify({ error: 'Accès refusé' }),
+        { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
+    }
 
     const { mission_id, control_id, control_code, control_name, control_description, domain, observations, evidence_notes } = await req.json()
 
