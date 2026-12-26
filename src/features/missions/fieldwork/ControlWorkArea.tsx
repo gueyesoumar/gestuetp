@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
+import { useState, useEffect, useCallback, type RefObject } from 'react'
 import { AlertTriangle, Sparkles } from 'lucide-react'
 import { Badge } from '../../../components/ui/Badge'
 import { ErrorAlert } from '../../../components/ui/ErrorAlert'
@@ -6,7 +6,7 @@ import { ASSESSMENT_STATUS_CONFIG } from '../mission-constants'
 import { ControlSinglePane } from './ControlSinglePane'
 import { useMissionDocuments } from '../useMissionDocuments'
 import { useToast } from '../../../hooks/useToast'
-import { useAutosave } from '../../../hooks/useAutosave'
+import { useControlForm, type SaveControlForm } from './useControlForm'
 import { useAssessmentDeclineSource } from './useAssessmentDeclineSource'
 import { useAssessmentFindings } from './findings/useAssessmentFindings'
 import { ControlReviewView } from './ControlReviewView'
@@ -19,6 +19,12 @@ import { isConformityCoherent, getIncoherenceMessage, findIncompleteNcFindings }
 import type { ConformityLevel } from '../mission-constants'
 import type { AssessmentWithControl } from '../useAuditorAssessments'
 
+/** Actions de la saisie affichée, pour les raccourcis clavier de l'onglet. */
+export interface ControlFormActions {
+  save: () => void
+  submit: () => void
+}
+
 interface ControlWorkAreaProps {
   assessment: AssessmentWithControl
   autoAdvance: boolean
@@ -28,7 +34,8 @@ interface ControlWorkAreaProps {
   reviewerRole: 'lead' | 'associate' | 'none'
   leadApproved: boolean
   onToggleAutoAdvance: () => void
-  onSave: (id: string, data: { evidence_notes: string; observations: string; conformity_level: string | null }, opts?: { silent?: boolean }) => Promise<boolean>
+  actionsRef: RefObject<ControlFormActions | null>
+  onSave: SaveControlForm
   onSubmit: (id: string, conformity_override_reason?: string | null) => Promise<boolean>
   onApprove?: (id: string, comment: string, stage?: string) => Promise<boolean>
   onReject?: (id: string, comment: string, stage?: string) => Promise<boolean>
@@ -41,28 +48,24 @@ function labelForReason(reason: string | null): string {
   return 'Non disponible'
 }
 
-export function ControlWorkArea({ assessment, autoAdvance, saving, saveError, isReviewer, reviewerRole, leadApproved, onToggleAutoAdvance, onSave, onSubmit, onApprove, onReject }: ControlWorkAreaProps){
-  const toast = useToast()
-  const [observations, setObservations] = useState(assessment.observations ?? '')
-  const [evidenceNotes, setEvidenceNotes] = useState(assessment.evidence_notes ?? '')
-  const [conformityLevel, setConformityLevel] = useState<string | null>(assessment.conformity_level ?? null)
+/** Un formulaire neuf par contrôle : aucune saisie ne passe de l'un à l'autre. */
+export function ControlWorkArea(props: ControlWorkAreaProps) {
+  return <ControlWorkForm key={props.assessment.id} {...props} />
+}
 
+function ControlWorkForm({ assessment, actionsRef, autoAdvance, saving, saveError, isReviewer, reviewerRole, leadApproved, onToggleAutoAdvance, onSave, onSubmit, onApprove, onReject }: ControlWorkAreaProps){
+  const toast = useToast()
   const findingsHook = useAssessmentFindings(assessment.id)
 
   const isSubmittedOrAbove = assessment.status === 'submitted' || assessment.status === 'in_review' || assessment.status === 'approved'
   // Un relecteur ne modifie pas les travaux d'un autre, même rejetés : la base le refuse (00383).
   const readOnly = isSubmittedOrAbove || isReviewer
   const canReview = isReviewer && isSubmittedOrAbove && assessment.status !== 'approved'
+  const { observations, evidenceNotes, conformityLevel, setConformityLevel, formData, autosave } = useControlForm(assessment, onSave, readOnly)
 
   // Les documents ne servent plus qu'à la vue de revue ; le dépôt de preuves est
   // désormais géré dans l'onglet Preuves du rail (ControlEvidenceTab).
   const { documents } = useMissionDocuments(assessment.mission_id, canReview ? undefined : assessment.control_id)
-
-  useEffect(() => {
-    setObservations(assessment.observations ?? '')
-    setEvidenceNotes(assessment.evidence_notes ?? '')
-    setConformityLevel(assessment.conformity_level ?? null)
-  }, [assessment.id, assessment.observations, assessment.evidence_notes, assessment.conformity_level])
 
   const declineSource = useAssessmentDeclineSource(assessment.id)
   const status = ASSESSMENT_STATUS_CONFIG[assessment.status]
@@ -72,26 +75,6 @@ export function ControlWorkArea({ assessment, autoAdvance, saving, saveError, is
   const isExpressConforme = findingsCount === 0 && conformityLevel === 'c'
   const isExpressNA = findingsCount === 0 && conformityLevel === 'na'
   const allowEmptySubmit = isExpressConforme || isExpressNA
-
-  const formData = useMemo(() => ({
-    evidence_notes: evidenceNotes, observations, conformity_level: conformityLevel,
-  }), [evidenceNotes, observations, conformityLevel])
-
-  const autosaveSave = useCallback(
-    (data: typeof formData) => onSave(assessment.id, data, { silent: true }),
-    [assessment.id, onSave],
-  )
-  const autosave = useAutosave({
-    value: formData,
-    onSave: autosaveSave,
-    disabled: readOnly || canReview,
-  })
-
-  const flushRef = useRef(autosave.flush)
-  useEffect(() => { flushRef.current = autosave.flush }, [autosave.flush])
-  useEffect(() => {
-    return () => { void flushRef.current() }
-  }, [assessment.id])
 
   const handleSave = useCallback(async () => {
     const ok = await onSave(assessment.id, formData)
@@ -154,6 +137,12 @@ export function ControlWorkArea({ assessment, autoAdvance, saving, saveError, is
     }
     await doSubmit(null)
   }, [findingsHook, conformityLevel, doSubmit, toast])
+
+  useEffect(() => {
+    if (readOnly || saving) return
+    actionsRef.current = { save: () => { void handleSave() }, submit: () => { void handleSubmit() } }
+    return () => { actionsRef.current = null }
+  }, [actionsRef, readOnly, saving, handleSave, handleSubmit])
 
   return (
     <InterControlProvider missionId={assessment.mission_id}>

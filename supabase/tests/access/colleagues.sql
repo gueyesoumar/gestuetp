@@ -6,6 +6,8 @@
 -- Les usages normaux sont testés aussi : tout refuser ne serait pas une réussite.
 begin;
 set local statement_timeout = '110s';
+-- Autorise les suppressions directes de fichiers : ce sont les règles d'accès qui sont testées.
+set local storage.allow_delete_query = 'true';
 create temp table essais (n serial, qui text, quoi text, attendu text, sql text) on commit drop;
 create temp table bilan (n int, qui text, quoi text, attendu text, obtenu text) on commit drop;
 create temp table ids (cle text primary key, id uuid) on commit drop;
@@ -70,7 +72,8 @@ begin
     insert into public.platform_roles (organization_id, name, permissions)
       values (m.cabinet_id, 'Test ' || gen_random_uuid(), jsonb_build_object(
         case v_who when 'risques' then 'can_manage_risks' when 'redacteur' then 'can_manage_policies'
-          when 'organisation' then 'can_edit_organization' else 'can_approve_policies' end, true))
+          when 'organisation' then 'can_edit_organization' else 'can_approve_policies' end, true)
+        || case v_who when 'risques' then '{"can_accept_risk": true}'::jsonb else '{}'::jsonb end)
       returning id into v_role;
     insert into public.user_platform_roles (user_id, platform_role_id) values (pg_temp.id(v_who), v_role);
   end loop;
@@ -118,6 +121,39 @@ begin
       values (v_id, v_org, 'v1', 'x', v_user, case v_who when 'pol_approuvee' then now() end) returning id into v_ver;
     update public.policies set current_version_id = v_ver, status = case v_who when 'pol_approuvee' then 'approved' else 'draft' end where id = v_id;
     insert into ids values (v_who, v_id), (v_who || '_v', v_ver);
+  end loop;
+
+  -- Risque d'une autre organisation.
+  insert into public.risk_scenarios (organization_id, title, inherent_likelihood, inherent_impact)
+    values (pg_temp.id('org_seul'), 'Test autrui', 2, 2) returning id into v_id;
+  insert into ids values ('risque_autrui', v_id);
+
+  -- Preuves : la mission ouverte, et une copie clôturée avec la même équipe et le même client.
+  update public.missions set status = 'fieldwork' where id = m.id;
+  v_id := gen_random_uuid();
+  insert into public.missions (id, cabinet_id, client_id, framework_id, name, status, lead_auditor_id)
+    values (v_id, m.cabinet_id, m.client_id, m.framework_id, 'Test clôturée', 'closure', pg_temp.id('chef'));
+  insert into public.mission_members (mission_id, user_id, role) values (v_id, pg_temp.id('auditeur'), 'auditor') on conflict do nothing;
+  insert into public.client_mission_access (contact_id, mission_id, permission, granted_by)
+    values (pg_temp.id('contact'), v_id, 'approver', pg_temp.id('chef'));
+  insert into ids values ('mission_close', v_id);
+  foreach v_who in array array['mission', 'mission_close'] loop
+    insert into public.documents (mission_id, uploaded_by, file_name, file_path)
+      values (pg_temp.id(v_who), pg_temp.id('auditeur'), 'preuve', 'missions/' || pg_temp.id(v_who) || '/test-preuve') returning id into v_id;
+    insert into ids values ('preuve_' || v_who, v_id);
+    insert into storage.objects (bucket_id, name) values ('documents', 'missions/' || pg_temp.id(v_who) || '/test-preuve');
+  end loop;
+
+  -- Fournisseur : le client de la mission, évalué par le cabinet. Une évaluation en cours, une remise.
+  insert into public.organization_relationships (actor_org_id, target_org_id, nature, status)
+    values (m.cabinet_id, m.client_id, 'supplier', 'active')
+    on conflict do nothing;
+  select id into v_ver from public.organization_relationships
+    where actor_org_id = m.cabinet_id and target_org_id = m.client_id and nature = 'supplier' limit 1;
+  foreach v_who in array array['self_assessment', 'soumise'] loop
+    insert into public.vendor_assessment (relationship_id, framework_id, status) values (v_ver, m.framework_id, v_who) returning id into v_id;
+    insert into ids values ('fournisseur_' || v_who, v_id);
+    insert into storage.objects (bucket_id, name) values ('documents', 'vendor-assessments/' || v_id || '/x/test-preuve');
   end loop;
 end $$;
 
@@ -224,6 +260,44 @@ insert into essais (qui, quoi, attendu, sql) values
   ('approbation', 'attester l''application', 'permis', $q$insert into public.policy_effectiveness_attestations (organization_id, policy_id, status) values (pg_temp.id('cabinet'), pg_temp.id('pol_approuvee'), 'applied'); update public.policies set next_review_at = current_date where id = pg_temp.id('pol_approuvee')$q$),
   ('approbation', 'effacer une attestation', 'refus', $q$delete from public.policy_effectiveness_attestations$q$),
   ('seul', 'approuver sa propre politique, avec trace', 'permis', $q$update public.policies set status = 'approved' where id = pg_temp.id('pol_seul'); select 1 from public.activity_log where action = 'policy.self_approved' and target_id = pg_temp.id('pol_seul')$q$),
+  -- Risque d'une autre organisation : jamais atteint depuis la sienne
+  ('risques', 'enregistrer une revue sur le risque d''autrui', 'refus', $q$insert into public.risk_reviews (organization_id, risk_scenario_id, decision) values (pg_temp.id('cabinet'), pg_temp.id('risque_autrui'), 'close')$q$),
+  ('risques', 'accepter un risque', 'permis', $q$insert into public.risk_acceptances (organization_id, risk_scenario_id, residual_level) values (pg_temp.id('cabinet'), pg_temp.id('risque'), 10)$q$),
+  ('risques', 'accepter le risque d''autrui', 'refus', $q$insert into public.risk_acceptances (organization_id, risk_scenario_id, residual_level) values (pg_temp.id('cabinet'), pg_temp.id('risque_autrui'), 10)$q$),
+  ('risques', 'ajouter une action au risque d''autrui', 'refus', $q$insert into public.risk_treatment_actions (organization_id, risk_scenario_id, description) values (pg_temp.id('cabinet'), pg_temp.id('risque_autrui'), 'x')$q$),
+  ('risques', 'déplacer une action vers le risque d''autrui', 'refus', $q$update public.risk_treatment_actions set risk_scenario_id = pg_temp.id('risque_autrui') where id = pg_temp.id('action')$q$),
+  ('risques', 'ajouter une cause au risque d''autrui', 'refus', $q$insert into public.risk_scenario_nodes (organization_id, risk_scenario_id, node_type, label) values (pg_temp.id('cabinet'), pg_temp.id('risque_autrui'), 'cause', 'x')$q$),
+  ('risques', 'lier une politique au risque d''autrui', 'refus', $q$insert into public.policy_risk_links (organization_id, policy_id, risk_scenario_id, kind) values (pg_temp.id('cabinet'), pg_temp.id('pol_brouillon'), pg_temp.id('risque_autrui'), 'preventive')$q$),
+  -- Preuves : l'équipe supprime jusqu'à la clôture, le client jamais, personne ne remplace
+  ('auditeur', 'lire une preuve', 'permis', $q$select 1 from storage.objects where name = 'missions/' || pg_temp.id('mission') || '/test-preuve'$q$),
+  ('auditeur', 'supprimer un document', 'permis', $q$delete from public.documents where id = pg_temp.id('preuve_mission')$q$),
+  ('auditeur', 'supprimer un fichier', 'permis', $q$delete from storage.objects where name = 'missions/' || pg_temp.id('mission') || '/test-preuve'$q$),
+  ('auditeur', 'remplacer un fichier', 'refus', $q$update storage.objects set metadata = '{}' where name = 'missions/' || pg_temp.id('mission') || '/test-preuve'$q$),
+  ('auditeur', 'déposer un fichier', 'permis', $q$insert into storage.objects (bucket_id, name) values ('documents', 'missions/' || pg_temp.id('mission') || '/test-ajout')$q$),
+  ('auditeur', 'enregistrer un document', 'permis', $q$insert into public.documents (mission_id, uploaded_by, file_name, file_path) values (pg_temp.id('mission'), pg_temp.id('auditeur'), 'x', 'x')$q$),
+  ('approbateur', 'lire une preuve', 'permis', $q$select 1 from storage.objects where name = 'missions/' || pg_temp.id('mission') || '/test-preuve'$q$),
+  ('approbateur', 'supprimer un document', 'refus', $q$delete from public.documents where id = pg_temp.id('preuve_mission')$q$),
+  ('approbateur', 'supprimer un fichier', 'refus', $q$delete from storage.objects where name = 'missions/' || pg_temp.id('mission') || '/test-preuve'$q$),
+  ('approbateur', 'remplacer un fichier', 'refus', $q$update storage.objects set metadata = '{}' where name = 'missions/' || pg_temp.id('mission') || '/test-preuve'$q$),
+  ('approbateur', 'déposer un fichier', 'permis', $q$insert into storage.objects (bucket_id, name) values ('documents', 'missions/' || pg_temp.id('mission') || '/test-ajout')$q$),
+  ('approbateur', 'enregistrer un document', 'permis', $q$insert into public.documents (mission_id, uploaded_by, file_name, file_path) values (pg_temp.id('mission'), pg_temp.id('approbateur'), 'x', 'x')$q$),
+  ('auditeur', 'lire une preuve après la clôture', 'permis', $q$select 1 from storage.objects where name = 'missions/' || pg_temp.id('mission_close') || '/test-preuve'$q$),
+  ('auditeur', 'supprimer un document après la clôture', 'refus', $q$delete from public.documents where id = pg_temp.id('preuve_mission_close')$q$),
+  ('auditeur', 'supprimer un fichier après la clôture', 'refus', $q$delete from storage.objects where name = 'missions/' || pg_temp.id('mission_close') || '/test-preuve'$q$),
+  ('auditeur', 'remplacer un fichier après la clôture', 'refus', $q$update storage.objects set metadata = '{}' where name = 'missions/' || pg_temp.id('mission_close') || '/test-preuve'$q$),
+  ('auditeur', 'déposer un fichier après la clôture', 'refus', $q$insert into storage.objects (bucket_id, name) values ('documents', 'missions/' || pg_temp.id('mission_close') || '/test-ajout')$q$),
+  ('auditeur', 'enregistrer un document après la clôture', 'refus', $q$insert into public.documents (mission_id, uploaded_by, file_name, file_path) values (pg_temp.id('mission_close'), pg_temp.id('auditeur'), 'x', 'x')$q$),
+  ('approbateur', 'lire une preuve après la clôture', 'permis', $q$select 1 from storage.objects where name = 'missions/' || pg_temp.id('mission_close') || '/test-preuve'$q$),
+  ('approbateur', 'supprimer un document après la clôture', 'refus', $q$delete from public.documents where id = pg_temp.id('preuve_mission_close')$q$),
+  ('approbateur', 'supprimer un fichier après la clôture', 'refus', $q$delete from storage.objects where name = 'missions/' || pg_temp.id('mission_close') || '/test-preuve'$q$),
+  ('approbateur', 'remplacer un fichier après la clôture', 'refus', $q$update storage.objects set metadata = '{}' where name = 'missions/' || pg_temp.id('mission_close') || '/test-preuve'$q$),
+  ('approbateur', 'déposer un fichier après la clôture', 'refus', $q$insert into storage.objects (bucket_id, name) values ('documents', 'missions/' || pg_temp.id('mission_close') || '/test-ajout')$q$),
+  ('approbateur', 'enregistrer un document après la clôture', 'refus', $q$insert into public.documents (mission_id, uploaded_by, file_name, file_path) values (pg_temp.id('mission_close'), pg_temp.id('approbateur'), 'x', 'x')$q$),
+  ('auditeur', 'rattacher un document à une preuve attendue', 'permis', $q$update public.documents set evidence_item_id = null where id = pg_temp.id('preuve_mission')$q$),
+  ('auditeur', 'rattacher un document après la clôture', 'refus', $q$update public.documents set evidence_item_id = null where id = pg_temp.id('preuve_mission_close')$q$),
+  ('auditeur', 'pointer un document vers un autre fichier', 'refus', $q$update public.documents set file_path = 'y' where id = pg_temp.id('preuve_mission')$q$),
+  ('approbateur', 'fournisseur : supprimer sa preuve pendant son auto-évaluation', 'permis', $q$delete from storage.objects where name = 'vendor-assessments/' || pg_temp.id('fournisseur_self_assessment') || '/x/test-preuve'$q$),
+  ('approbateur', 'fournisseur : supprimer sa preuve après remise', 'refus', $q$delete from storage.objects where name = 'vendor-assessments/' || pg_temp.id('fournisseur_soumise') || '/x/test-preuve'$q$),
   -- Serveur (Edge Functions)
   ('serveur', 'supprimer un risque revu', 'permis', $q$delete from public.risk_scenarios where id = pg_temp.id('risque_revu')$q$),
   ('serveur', 'changer le statut', 'permis', $q$update public.control_assessments set status = 'approved' where id = pg_temp.id('soumis')$q$),
