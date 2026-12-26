@@ -21,6 +21,8 @@ const GROUP_PERMISSION_KEYS: { key: keyof PlatformRolePermissions; label: string
   { key: 'can_create_campaign', label: "Créer des campagnes d'audit", description: "Lancer des campagnes d'audit sur plusieurs entités" },
   { key: 'can_manage_subsidiaries', label: 'Gérer les entités supervisées', description: 'Ajouter ou retirer des entités du groupe' },
   { key: 'can_view_entity_detail', label: 'Voir le détail des entités', description: 'Naviguer vers les missions et scores de chaque entité' },
+  { key: 'can_issue_measures', label: 'Émettre des mesures', description: 'Émettre, escalader et suivre les mesures officielles' },
+  { key: 'can_handle_incidents', label: 'Traiter les incidents et actions', description: 'Déclarer et traiter les incidents, créer et suivre les actions correctives manuelles' },
 ]
 
 interface Props {

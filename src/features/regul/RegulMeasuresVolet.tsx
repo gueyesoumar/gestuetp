@@ -8,6 +8,7 @@ import { ParkOpenMeasures } from './ParkOpenMeasures'
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { useToast } from '../../hooks/useToast'
+import { useCabinetPermissions } from '../../hooks/useCabinetPermissions'
 import { useVocab } from '../edition/useVocab'
 import { MEASURE_TYPE_LABELS, MEASURE_STATUS_LABELS, MEASURE_TYPE_ORDER } from '../../lib/constants'
 import type { MeasureType } from '../../lib/constants'
@@ -26,6 +27,7 @@ const STATUS_FLOW = ['issued', 'acknowledged', 'resolved', 'appealed', 'closed']
 export function RegulMeasuresVolet(): JSX.Element {
   const toast = useToast()
   const vocab = useVocab()
+  const { canIssueMeasures } = useCabinetPermissions()
   const { subsidiaries, loading: sLoading } = useSubsidiaries()
   const [entityId, setEntityId] = useState('')
   const { measures, loading, refresh } = useMeasures(entityId || null)
@@ -56,7 +58,7 @@ export function RegulMeasuresVolet(): JSX.Element {
           <option value="">Sélectionner un assujetti...</option>
           {subsidiaries.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
         </select>
-        {entityId && (
+        {entityId && canIssueMeasures && (
           <button onClick={() => setModal({ source: null })} className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-semibold text-white bg-forest-700 rounded-lg hover:bg-forest-900">
             <Plus size={16} /> Émettre une {vocab.measureTerm}
           </button>
@@ -79,7 +81,7 @@ export function RegulMeasuresVolet(): JSX.Element {
       ) : loading ? (
         <LoadingSpinner />
       ) : measures.length === 0 ? (
-        <EmptyState title={`Aucune ${vocab.measureTerm}`} description="Émettez une première mesure (recommandation, mise en demeure...) avec le bouton ci-dessus." />
+        <EmptyState title={`Aucune ${vocab.measureTerm}`} description={canIssueMeasures ? 'Émettez une première mesure (recommandation, mise en demeure...) avec le bouton ci-dessus.' : 'Aucune mesure n\'a été émise pour cet assujetti.'} />
       ) : (
         <div className="space-y-3">
           {measures.map((m) => (
@@ -102,10 +104,10 @@ export function RegulMeasuresVolet(): JSX.Element {
                   </div>
                 </div>
                 <div className="flex items-center gap-2 flex-shrink-0">
-                  <select value={m.status} onChange={(e) => void changeStatus(m, e.target.value)} className="text-[11px] border border-gray-200 rounded-lg px-2 py-1 text-gray-600">
+                  <select value={m.status} disabled={!canIssueMeasures} onChange={(e) => void changeStatus(m, e.target.value)} className="text-[11px] border border-gray-200 rounded-lg px-2 py-1 text-gray-600">
                     {STATUS_FLOW.map((s) => <option key={s} value={s}>{MEASURE_STATUS_LABELS[s]}</option>)}
                   </select>
-                  {MEASURE_TYPE_ORDER.indexOf(m.measure_type) < MEASURE_TYPE_ORDER.length - 1 && (
+                  {canIssueMeasures && MEASURE_TYPE_ORDER.indexOf(m.measure_type) < MEASURE_TYPE_ORDER.length - 1 && (
                     <button onClick={() => setModal({ source: m })} className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-orange-700 hover:bg-orange-50 rounded-lg">
                       <ArrowUpCircle size={13} /> Escalader
                     </button>

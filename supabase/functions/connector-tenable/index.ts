@@ -1,5 +1,6 @@
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
+import { hasCabinetPerm } from '../_shared/cabinet-permissions.ts'
 import { mfaRefusal } from '../_shared/mfa.ts'
 import { logActivity } from '../_shared/audit-log.ts'
 import { collectTenableForOrg } from '../_shared/tenable-collect.ts'
@@ -34,8 +35,11 @@ Deno.serve(async (req) => {
     }
     if (!callerId) return json({ error: 'Non autorisé' }, 401)
 
-    const { data: profile } = await supabaseAdmin.from('users').select('id, organization_id').eq('auth_id', callerId).single()
-    if (!profile) return json({ error: 'Profil introuvable' }, 403)
+    const { data: profile } = await supabaseAdmin.from('users').select('id, organization_id, is_active').eq('auth_id', callerId).single()
+    if (!profile?.is_active) return json({ error: 'Profil introuvable' }, 403)
+    if (!(await hasCabinetPerm(supabaseAdmin, profile.id, 'can_edit_organization'))) {
+      return json({ error: 'Vous n\'avez pas la permission de gérer les connecteurs.' }, 403)
+    }
     const orgId: string = profile.organization_id
 
     // 2. Gate : le module Conformité continue doit être actif pour l'org.

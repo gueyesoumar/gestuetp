@@ -2,6 +2,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { authenticateCaller } from '../_shared/auth.ts'
+import { hasCabinetPerm } from '../_shared/cabinet-permissions.ts'
 import { requireEntitlement } from '../_shared/require-entitlement.ts'
 
 /**
@@ -32,7 +33,6 @@ interface Payload {
   action: 'issue' | 'escalate' | 'set-status'
   entity_id?: string
   mission_id?: string | null
-  finding_ids?: string[]
   measure_type?: string
   title?: string
   legal_basis?: string | null
@@ -58,6 +58,9 @@ Deno.serve(async (req) => {
     if (!auth.ok) return json({ error: auth.message }, auth.status)
     const caller = auth.profile
     if (caller.role === 'client') return json({ error: 'Accès refusé' }, 403)
+    if (!(await hasCabinetPerm(admin, caller.id, 'can_issue_measures'))) {
+      return json({ error: 'Vous n\'avez pas la permission d\'émettre des mesures.' }, 403)
+    }
 
     const { data: callerOrg } = await admin.from('organizations').select('types').eq('id', caller.organization_id).single()
     if (!(Array.isArray(callerOrg?.types) && callerOrg!.types.includes('group'))) {
@@ -98,7 +101,7 @@ Deno.serve(async (req) => {
       // (mission_id, finding_ids) SERVEUR depuis la CAR, et on verifie que l'action
       // cible bien le meme assujetti. Aucune confiance sur les champs de lien client.
       let missionId: string | null = body.mission_id ?? null
-      let findingIds: string[] = body.finding_ids ?? []
+      let findingIds: string[] = []
       let sourceActionId: string | null = null
       if (body.source_action_id) {
         const { data: car } = await admin

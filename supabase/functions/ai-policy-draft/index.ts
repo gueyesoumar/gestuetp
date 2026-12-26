@@ -2,6 +2,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { logAiCall } from '../_shared/log-ai-call.ts'
 import { authenticateCaller } from '../_shared/auth.ts'
+import { hasCabinetPerm } from '../_shared/cabinet-permissions.ts'
 import { CLAUDE_SONNET } from '../_shared/models.ts'
 
 /**
@@ -25,6 +26,9 @@ Deno.serve(async (req) => {
     const auth = await authenticateCaller(admin, req)
     if (!auth.ok) return json({ error: auth.message }, auth.status)
     const caller = auth.profile
+    if (!(await hasCabinetPerm(admin, caller.id, 'can_manage_policies'))) {
+      return json({ error: 'Vous n\'avez pas la permission de rédiger des politiques.' }, 403)
+    }
 
     const { title, dimension_label, framework } = await req.json() as { title?: string; dimension_label?: string; framework?: string }
     if (!title?.trim()) return json({ error: 'Intitulé requis' }, 400)

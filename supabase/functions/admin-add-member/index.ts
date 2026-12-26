@@ -35,6 +35,7 @@ const ASSOCIATE_PERMISSIONS = {
   can_delete_mission: true, can_manage_members: true, can_manage_clients: true,
   can_edit_organization: true, can_manage_roles: true, can_view_audit_trail: true,
   can_manage_risks: true, can_manage_policies: true, can_approve_policies: true,
+  can_issue_measures: true, can_handle_incidents: true,
 }
 
 Deno.serve(async (req) => {

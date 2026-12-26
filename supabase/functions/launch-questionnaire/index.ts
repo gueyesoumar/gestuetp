@@ -1,5 +1,6 @@
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
+import { isInMissionTeam, NOT_IN_TEAM } from '../_shared/mission-team.ts'
 import { mfaRefusal } from '../_shared/mfa.ts'
 import { getClientContext } from '../_shared/client-context.ts'
 import { logActivity } from '../_shared/audit-log.ts'
@@ -84,7 +85,7 @@ Deno.serve(async (req) => {
     // 3. Charger la mission
     const { data: mission, error: mErr } = await supabaseAdmin
       .from('missions')
-      .select('id, framework_id, cabinet_id, client_id')
+      .select('id, framework_id, cabinet_id, client_id, lead_auditor_id, associate_id')
       .eq('id', mission_id)
       .single()
 
@@ -99,6 +100,12 @@ Deno.serve(async (req) => {
     if (mission.cabinet_id !== cp.organization_id) {
       return new Response(
         JSON.stringify({ error: 'Cette mission n\'appartient pas à votre cabinet' }),
+        { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      )
+    }
+    if (!(await isInMissionTeam(supabaseAdmin, cp.id, mission))) {
+      return new Response(
+        JSON.stringify({ error: NOT_IN_TEAM }),
         { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       )
     }
