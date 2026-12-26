@@ -12,13 +12,14 @@
 
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2'
 import { isAiEnabled, AI_DISABLED_REASON } from './ai-guard.ts'
+import { checkAiLimit, type AiUsage } from './ai-budget.ts'
 import { detectPii } from './pii-detect.ts'
 import { computeExposure, type ExposureScore } from './exposure-score.ts'
 import { resolvePolicy, type PolicyAction } from './ai-policy.ts'
 import { redactText } from './ai-redact.ts'
 import { logActivity } from './audit-log.ts'
 
-export type AiGateOutcome = 'disabled' | 'allow' | 'redact' | 'consent_required' | 'blocked'
+export type AiGateOutcome = 'disabled' | 'limited' | 'allow' | 'redact' | 'consent_required' | 'blocked'
 
 export interface AiGateInput {
   admin: SupabaseClient
@@ -34,7 +35,9 @@ export interface AiGateInput {
   destination: string
   /** Nom de la fonction edge appelante (pour l'audit). */
   functionName: string
-  actorUserId?: string | null
+  actorUserId: string
+  /** Ce que l'appel consomme : décide du contrôle de budget et de fréquence. */
+  usage: AiUsage
   targetType?: string | null
   targetId?: string | null
 }
@@ -126,11 +129,9 @@ export async function guardAiExposure(input: AiGateInput): Promise<AiGateResult>
     ? await resolveAiConsent(admin, cabinetId, input.missionId ?? null, input.clientOrgId ?? null)
     : false
 
-  // [3] Politique. Sans cabinet (appel hors mission), aucun consentement n'est
-  // résoluble : on dégrade « demander accord » en caviardage (minimisation), le
-  // secret restant toujours bloqué.
-  let action = resolvePolicy({ level: exposure.level, hasSecret, hasConsent })
-  if (!cabinetId && action === 'consent_required') action = 'redact'
+  // [3] Politique. L'anonymisation ne contourne ni le blocage d'un secret ni le consentement
+  // (posture sûre) : elle ne transforme que ce qui serait envoyé.
+  const action = resolvePolicy({ level: exposure.level, hasSecret, hasConsent })
 
   // [4] Caviardage si requis.
   const willSend = action === 'allow' || action === 'redact'
@@ -138,7 +139,16 @@ export async function guardAiExposure(input: AiGateInput): Promise<AiGateResult>
   const skipped_reason =
     action === 'consent_required' ? 'consent_required' : action === 'blocked' ? 'blocked' : null
 
-  // [5] Scellement F6 — score + politique + destination + hash (jamais le clair).
+  // [5] Budget et fréquence : vérifiés en dernier, pour ne réserver que les envois réels.
+  const limit = willSend ? await checkAiLimit(admin, cabinetId, input.actorUserId, input.usage) : null
+  if (limit) {
+    return {
+      outcome: 'limited', text: finalText, exposure, action,
+      skipped_reason: limit, allowed: false,
+    }
+  }
+
+  // [6] Scellement F6 — score + politique + destination + hash (jamais le clair).
   if (cabinetId) {
     const payloadSha = willSend ? await sha256Hex(finalText) : null
     const inputSha = await sha256Hex(text)

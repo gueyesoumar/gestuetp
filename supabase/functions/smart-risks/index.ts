@@ -2,7 +2,8 @@ import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { getClientContext } from '../_shared/client-context.ts'
 import { logAiCall } from '../_shared/log-ai-call.ts'
-import { authenticateCaller, sameCabinet, ACCESS_DENIED } from '../_shared/auth.ts'
+import { authenticateCaller } from '../_shared/auth.ts'
+import { requireMissionTeam } from '../_shared/mission-team.ts'
 import { guardAiExposure } from '../_shared/ai-gate.ts'
 
 Deno.serve(async (req) => {
@@ -32,17 +33,17 @@ Deno.serve(async (req) => {
         { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
     }
 
+    const team = await requireMissionTeam(admin, caller, mission_id)
+    if (!team.ok) {
+      return new Response(JSON.stringify({ error: team.message }),
+        { status: team.status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
+    }
+
     // Fetch context
     const { data: mission } = await admin.from('missions').select('name, client_id, cabinet_id, framework:frameworks(name)').eq('id', mission_id).single()
     if (!mission) {
       return new Response(JSON.stringify({ error: 'Mission introuvable' }),
         { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
-    }
-
-    // Cloisonnement multi-tenant : la mission doit appartenir au cabinet de l'appelant
-    if (!sameCabinet(caller, (mission as { cabinet_id?: string }).cabinet_id)) {
-      return new Response(JSON.stringify({ error: ACCESS_DENIED }),
-        { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
     }
 
     // Client (RFC 0007 P1c.2) : identité (nœud organizations) + contexte (engagement_profiles).
@@ -107,7 +108,8 @@ JSON uniquement, en français. Maximum 8 risques.`
       text: prompt,
       destination: `anthropic:${MODEL}`,
       functionName: 'smart-risks',
-      actorUserId: (caller as { id?: string | null }).id ?? null,
+      actorUserId: caller.id,
+      usage: 'interactive',
       targetType: 'mission',
       targetId: mission_id,
     })
@@ -136,13 +138,13 @@ JSON uniquement, en français. Maximum 8 risques.`
 
     if (!claudeRes.ok) {
       console.error('[smart-risks] Claude error:', claudeRes.status)
-      void logAiCall({ admin, function_name: 'smart-risks', model: MODEL, input_tokens: null, output_tokens: null, success: false, error_message: `Claude ${claudeRes.status}`, duration_ms: Date.now() - startedAt, mission_id, organization_id: cabinetIdForLog, user_id: null, exposure })
+      void logAiCall({ admin, function_name: 'smart-risks', model: MODEL, input_tokens: null, output_tokens: null, success: false, error_message: `Claude ${claudeRes.status}`, duration_ms: Date.now() - startedAt, mission_id, organization_id: cabinetIdForLog, user_id: caller.id, exposure })
       return new Response(JSON.stringify({ error: 'Erreur IA' }),
         { status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
     }
 
     const claudeData = await claudeRes.json()
-    void logAiCall({ admin, function_name: 'smart-risks', model: MODEL, input_tokens: claudeData.usage?.input_tokens ?? null, output_tokens: claudeData.usage?.output_tokens ?? null, success: true, duration_ms: Date.now() - startedAt, mission_id, organization_id: cabinetIdForLog, user_id: null, exposure })
+    void logAiCall({ admin, function_name: 'smart-risks', model: MODEL, input_tokens: claudeData.usage?.input_tokens ?? null, output_tokens: claudeData.usage?.output_tokens ?? null, success: true, duration_ms: Date.now() - startedAt, mission_id, organization_id: cabinetIdForLog, user_id: caller.id, exposure })
     const rawText = claudeData.content?.[0]?.text ?? ''
     const clean = rawText.replace(/```json|```/g, '').trim()
 

@@ -3,7 +3,8 @@ import { corsHeaders } from '../_shared/cors.ts'
 import { getClientContext } from '../_shared/client-context.ts'
 import { logAiCall } from '../_shared/log-ai-call.ts'
 import { CLAUDE_SONNET } from '../_shared/models.ts'
-import { authenticateCaller, sameCabinet, ACCESS_DENIED } from '../_shared/auth.ts'
+import { authenticateCaller } from '../_shared/auth.ts'
+import { requireMissionTeam } from '../_shared/mission-team.ts'
 import { guardAiExposure } from '../_shared/ai-gate.ts'
 
 /**
@@ -67,10 +68,13 @@ Deno.serve(async (req) => {
     const userPrompt = (body.prompt ?? '').trim().slice(0, MAX_PROMPT_LENGTH)
     if (userPrompt.length === 0) return jsonResponse({ error: 'prompt requis' }, 400)
     if (!body.framework_id) return jsonResponse({ error: 'framework_id requis' }, 400)
+    if (!body.mission_id) return jsonResponse({ error: 'mission_id requis' }, 400)
+    const team = await requireMissionTeam(admin, caller, body.mission_id)
+    if (!team.ok) return jsonResponse({ error: team.message }, team.status)
 
     // Charger le contexte mission/client (optionnel, mais ameliore la pertinence)
     let missionContext = ''
-    let cabinetId: string | null = null
+    const cabinetId = team.cabinetId
     let clientOrgId: string | null = null
     if (body.mission_id) {
       const { data: mission } = await admin
@@ -79,11 +83,6 @@ Deno.serve(async (req) => {
         .eq('id', body.mission_id)
         .maybeSingle()
       if (mission) {
-        // Cloisonnement : la mission doit appartenir au cabinet de l'appelant
-        if (!sameCabinet(caller, (mission as { cabinet_id?: string }).cabinet_id)) {
-          return jsonResponse({ error: ACCESS_DENIED }, 403)
-        }
-        cabinetId = mission.cabinet_id ?? null
         clientOrgId = mission.client_id ?? null
         // Client (RFC 0007 P1c.2) : identité (nœud) + contexte (engagement_profiles).
         const client = await getClientContext(admin, mission.cabinet_id, mission.client_id)
@@ -136,6 +135,7 @@ Deno.serve(async (req) => {
       destination: `anthropic:${MODEL}`,
       functionName: 'suggest-custom-questions',
       actorUserId: caller.id,
+      usage: 'interactive',
       targetType: 'mission',
       targetId: body.mission_id ?? null,
     })
@@ -170,9 +170,10 @@ Deno.serve(async (req) => {
         admin, function_name: 'suggest-custom-questions', model: MODEL,
         input_tokens: null, output_tokens: null, success: false,
         error_message: 'fetch error', duration_ms: Date.now() - startedAt,
-        organization_id: cabinetId, mission_id: body.mission_id ?? null, user_id: auth.authUserId, exposure,
+        organization_id: cabinetId, mission_id: body.mission_id ?? null, user_id: caller.id, exposure,
       })
-      return jsonResponse({ error: `Appel Claude echoue : ${message}` }, 502)
+      console.error('[suggest-custom-questions] appel IA:', message)
+      return jsonResponse({ error: "L'IA est momentanément indisponible. Réessayez plus tard." }, 502)
     }
 
     if (!claudeRes.ok) {
@@ -182,9 +183,9 @@ Deno.serve(async (req) => {
         admin, function_name: 'suggest-custom-questions', model: MODEL,
         input_tokens: null, output_tokens: null, success: false,
         error_message: `${claudeRes.status}`, duration_ms: Date.now() - startedAt,
-        organization_id: cabinetId, mission_id: body.mission_id ?? null, user_id: auth.authUserId, exposure,
+        organization_id: cabinetId, mission_id: body.mission_id ?? null, user_id: caller.id, exposure,
       })
-      return jsonResponse({ error: `Erreur Claude (${claudeRes.status})` }, 502)
+      return jsonResponse({ error: "L'IA est momentanément indisponible. Réessayez plus tard." }, 502)
     }
 
     const claudeData = await claudeRes.json()
