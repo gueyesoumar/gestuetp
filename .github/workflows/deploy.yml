@@ -13,7 +13,7 @@ name: Deploy
 #   secret  SUPABASE_ACCESS_TOKEN  jeton CLI Supabase (peut être partagé repo-level)
 #   var     SUPABASE_PROJECT_REF   ref du projet Supabase de l'env
 # Dépôt privé : la règle « Required reviewers » n'est pas disponible et les secrets
-# d'environnement exigent GitHub Pro. Le déclenchement manuel remplace l'approbation :
+# d'environnement exigent une offre payante (Pro, ou Team pour une organisation). Le déclenchement manuel remplace l'approbation :
 # fusionner dans main ne déploie donc NI la base NI les edge functions.
 
 on:
@@ -50,14 +50,17 @@ jobs:
     name: Migrate & deploy functions
     needs: changes
     # push staging : seulement si des migrations ou des fonctions ont bougé.
-    # Manuel : production complète (rejouable sans risque), depuis main et par le
-    # propriétaire uniquement, y compris en cas de relance d'une exécution.
+    # Manuel : production complète (rejouable sans risque), depuis main et par les
+    # comptes listés ci-dessous uniquement, y compris en cas de relance d'une exécution.
+    # Pour autoriser une autre personne, ajouter son compte GitHub aux DEUX listes :
+    #   '["gueyesoumar", "autre-compte"]'
     if: >-
       !cancelled() && (
         (github.event_name == 'push' &&
           (needs.changes.outputs.migrations == 'true' || needs.changes.outputs.functions == 'true')) ||
         (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
-          github.actor == github.repository_owner && github.triggering_actor == github.repository_owner)
+          contains(fromJSON('["gueyesoumar"]'), github.actor) &&
+          contains(fromJSON('["gueyesoumar"]'), github.triggering_actor))
       )
     runs-on: ubuntu-latest
     environment: ${{ github.ref == 'refs/heads/main' && 'production' || 'staging' }}
