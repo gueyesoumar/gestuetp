@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Plus, Trash2, ListChecks } from 'lucide-react'
 import { useRiskTreatmentActions } from './useRiskTreatment'
 import { RISK_ACTION_STATUS } from '../../lib/constants'
-import type { RiskActionStatus } from '../../types/database.types'
+import type { RiskActionStatus, RiskTreatmentAction } from '../../types/database.types'
 
 const NEXT: Record<RiskActionStatus, RiskActionStatus> = {
   todo: 'in_progress', in_progress: 'done', done: 'todo', cancelled: 'todo',
@@ -12,6 +12,7 @@ const statusCls: Record<RiskActionStatus, string> = {
   done: 'bg-green-50 text-green-700', cancelled: 'bg-gray-50 text-gray-400',
 }
 const statusLabel = (v: RiskActionStatus): string => RISK_ACTION_STATUS.find((s) => s.value === v)?.label ?? v
+const isVerifiedDirective = (a: RiskTreatmentAction): boolean => a.origin === 'supervisor_directive' && a.verification_status === 'verified'
 
 /** Plan de traitement d'un scénario : liste + ajout d'actions (RFC 0017 Lot 2). */
 export function ScenarioActionsSection({ scenarioId }: { scenarioId: string }): JSX.Element {
@@ -43,12 +44,13 @@ export function ScenarioActionsSection({ scenarioId }: { scenarioId: string }): 
         <ul className="space-y-1.5 mb-3">
           {actions.map((a) => (
             <li key={a.id} className="flex items-center gap-2 text-[12px]">
-              <button onClick={() => void setStatus(a.id, NEXT[a.status])} title="Changer le statut"
-                className={`text-[10px] font-semibold px-2 py-0.5 rounded shrink-0 ${statusCls[a.status]}`}>{statusLabel(a.status)}</button>
+              <button onClick={() => void setStatus(a.id, NEXT[a.status])}
+                disabled={isVerifiedDirective(a)} title={isVerifiedDirective(a) ? 'Vérifiée par le régulateur' : 'Changer le statut'}
+                className={`disabled:cursor-default text-[10px] font-semibold px-2 py-0.5 rounded shrink-0 ${statusCls[a.status]}`}>{statusLabel(a.status)}</button>
               <span className={`flex-1 ${a.status === 'done' ? 'text-gray-400 line-through' : 'text-gray-800'}`}>{a.description}</span>
               {a.origin === 'supervisor_directive' && <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 shrink-0">Régulateur</span>}
               {a.due_date && <span className="text-[11px] text-gray-400 shrink-0">{a.due_date}</span>}
-              <button onClick={() => void deleteAction(a.id)} className="text-gray-400 hover:text-red-600 shrink-0" aria-label="Supprimer"><Trash2 size={12} /></button>
+              {a.origin !== 'supervisor_directive' && <button onClick={() => void deleteAction(a.id)} className="text-gray-400 hover:text-red-600 shrink-0" aria-label="Supprimer"><Trash2 size={12} /></button>}
             </li>
           ))}
         </ul>
