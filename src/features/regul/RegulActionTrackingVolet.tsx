@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Plus, AlertTriangle } from 'lucide-react'
+import { useCabinetPermissions } from '../../hooks/useCabinetPermissions'
 import { useSubsidiaries } from '../group-module/useSubsidiaries'
 import { useActionTracking, isActionOverdue, actionLabel, type TrackedAction } from './useActionTracking'
 import { ActionTrackingRow } from './ActionTrackingRow'
@@ -25,6 +26,7 @@ const STATUS_OPTIONS = [
 export function RegulActionTrackingVolet(): JSX.Element {
   const navigate = useNavigate()
   const { subsidiaries } = useSubsidiaries()
+  const { canIssueMeasures, canHandleIncidents } = useCabinetPermissions()
   const { actions, loading, refetch } = useActionTracking(null)
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
@@ -67,21 +69,23 @@ export function RegulActionTrackingVolet(): JSX.Element {
           {actions.length} action(s) corrective(s) (missions de contrôle + saisies manuelles)
           {overdueTotal > 0 && <span className="ml-2 inline-flex items-center gap-1 text-amber-700"><AlertTriangle size={13} /> {overdueTotal} en retard</span>}
         </p>
-        <button onClick={() => setShowCreate(true)} className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-semibold text-white bg-forest-700 rounded-lg hover:bg-forest-900">
-          <Plus size={16} /> Nouvelle action
-        </button>
+        {canHandleIncidents && (
+          <button onClick={() => setShowCreate(true)} className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-semibold text-white bg-forest-700 rounded-lg hover:bg-forest-900">
+            <Plus size={16} /> Nouvelle action
+          </button>
+        )}
       </div>
 
       <FilterBar defs={defs} state={filters} search={{ value: search, onChange: (v) => { setSearch(v); setPage(1) }, placeholder: 'Code, contrôle, assujetti...' }} />
 
       {actions.length === 0 ? (
-        <EmptyState title="Aucune action corrective" description="Les actions de mission apparaissent après clôture, ou créez une action manuelle avec le bouton ci-dessus." />
+        <EmptyState title="Aucune action corrective" description={canHandleIncidents ? 'Les actions de mission apparaissent après clôture, ou créez une action manuelle avec le bouton ci-dessus.' : 'Les actions de mission apparaissent après clôture.'} />
       ) : filtered.length === 0 ? (
         <EmptyState title="Aucun résultat" description="Aucune action ne correspond aux filtres actifs." />
       ) : (
         <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
           {pageRows.map((a) => (
-            <ActionTrackingRow key={a.id} action={a} onOpenDetail={setDetail} onOpenMission={(id) => navigate(`/controles/${id}`)} onEscalate={setEscalate} onChanged={refetch} />
+            <ActionTrackingRow key={a.id} action={a} canIssueMeasures={canIssueMeasures} canHandleIncidents={canHandleIncidents} onOpenDetail={setDetail} onOpenMission={(id) => navigate(`/controles/${id}`)} onEscalate={setEscalate} onChanged={refetch} />
           ))}
           <Pagination total={filtered.length} page={page} pageSize={PAGE_SIZE} onPage={setPage} />
         </div>

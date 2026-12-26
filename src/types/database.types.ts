@@ -281,6 +281,8 @@ export interface PlatformRolePermissions {
   can_manage_risks?: boolean
   can_manage_policies?: boolean
   can_approve_policies?: boolean
+  can_issue_measures?: boolean
+  can_handle_incidents?: boolean
   /** Édition des critères de risque de l'org (RFC 0017 Lot 1, migration 00309). */
   can_manage_risk_criteria?: boolean
   /** Acceptation formelle d'un risque résiduel (RFC 0017 Lot 3, migration 00313). */

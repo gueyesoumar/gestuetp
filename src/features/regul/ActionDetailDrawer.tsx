@@ -1,6 +1,7 @@
 import { X, ArrowUpCircle, CheckCircle2, RotateCcw, ExternalLink } from 'lucide-react'
 import { actionLabel, isActionOverdue, useManualAction, type TrackedAction } from './useActionTracking'
 import { useToast } from '../../hooks/useToast'
+import { useCabinetPermissions } from '../../hooks/useCabinetPermissions'
 
 const CLASS_LABEL: Record<string, string> = { major_nc: 'NC majeure', minor_nc: 'NC mineure', observation: 'Observation' }
 const STATUS_LABEL: Record<string, string> = { open: 'Ouverte', client_responded: 'À vérifier', verified: 'Vérifiée', closed: 'Clôturée' }
@@ -17,6 +18,7 @@ interface Props {
 export function ActionDetailDrawer({ action: a, onEscalate, onOpenMission, onChanged, onClose }: Props): JSX.Element {
   const toast = useToast()
   const { busy, setStatus } = useManualAction()
+  const { canIssueMeasures, canHandleIncidents } = useCabinetPermissions()
   const isManual = a.source === 'manual'
 
   const toggle = async (next: 'open' | 'closed'): Promise<void> => {
@@ -63,13 +65,13 @@ export function ActionDetailDrawer({ action: a, onEscalate, onOpenMission, onCha
         </div>
 
         <div className="px-5 py-4 border-t border-gray-100 flex items-center gap-2 flex-wrap sticky bottom-0 bg-white">
-          {a.status !== 'closed' && (
+          {canIssueMeasures && a.status !== 'closed' && (
             <button onClick={() => onEscalate(a)} className="inline-flex items-center gap-1.5 px-3 py-2 text-[13px] font-semibold text-orange-700 border border-orange-200 rounded-lg hover:bg-orange-50">
               <ArrowUpCircle size={15} /> Escalader en mesure
             </button>
           )}
           {isManual ? (
-            a.status === 'closed' ? (
+            !canHandleIncidents ? null : a.status === 'closed' ? (
               <button onClick={() => void toggle('open')} disabled={busy} className="inline-flex items-center gap-1.5 px-3 py-2 text-[13px] font-medium text-gray-600 hover:bg-gray-100 rounded-lg disabled:opacity-50"><RotateCcw size={15} /> Rouvrir</button>
             ) : (
               <button onClick={() => void toggle('closed')} disabled={busy} className="inline-flex items-center gap-1.5 px-3 py-2 text-[13px] font-semibold text-white bg-forest-700 rounded-lg hover:bg-forest-900 disabled:opacity-50"><CheckCircle2 size={15} /> Clôturer</button>

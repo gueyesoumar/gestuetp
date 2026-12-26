@@ -1,13 +1,15 @@
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { authenticateCaller } from '../_shared/auth.ts'
+import { hasCabinetPerm } from '../_shared/cabinet-permissions.ts'
 import { sendEmail } from '../_shared/resend.ts'
 
 // Ancrage externe du journal probant (Gëstu Regul, reco audit #3).
 //  - seal        : fige la tête de chaîne, enregistre un sceau, l'émet vers un
 //                  témoin externe (email). Détecte toute réécriture ultérieure.
 //  - verify-seal : re-confronte un sceau externe (seq + head_hash) à la base.
-// Auth : soit un secret d'ordonnancement (x-cron-secret), soit un staff régulateur.
+// Auth : seal = secret d'ordonnancement (x-cron-secret) seulement ;
+//        verify-seal = ce secret, ou une personne ayant can_view_audit_trail.
 
 function timingSafeEqual(a: string, b: string): boolean {
   if (a.length !== b.length) return false
@@ -162,21 +164,23 @@ Deno.serve(async (req) => {
   try {
     const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
 
-    // Auth : secret de cron OU staff régulateur (jamais client).
     const cronSecret = req.headers.get('x-cron-secret')
     const expected = Deno.env.get('PROBATIVE_CRON_SECRET')
-    let actorId: string | null = null
+    let scheduled = false
     if (cronSecret && expected && timingSafeEqual(cronSecret, expected)) {
-      // appel ordonnancé
+      scheduled = true
     } else {
       const auth = await authenticateCaller(admin, req)
       if (!auth.ok) return json({ error: auth.message }, auth.status)
       if (auth.profile.role === 'client') return json({ error: 'Accès refusé' }, 403)
-      actorId = auth.profile.id
+      if (!(await hasCabinetPerm(admin, auth.profile.id, 'can_view_audit_trail'))) {
+        return json({ error: 'Vous n\'avez pas la permission de consulter la piste d\'audit.' }, 403)
+      }
     }
 
     const body = (await req.json().catch(() => ({}))) as { action?: string; seq?: number; head_hash?: string }
     const action = body.action ?? 'seal'
+    if (action === 'seal' && !scheduled) return json({ error: 'Le scellement est réservé à la tâche planifiée.' }, 403)
 
     // Intégrité globale de la chaîne (SECURITY DEFINER, renvoie ok/checked/broken_seq).
     const { data: vres } = await admin.rpc('verify_probative_chain')
@@ -240,7 +244,7 @@ Deno.serve(async (req) => {
       }
 
       if (!chainOk) console.error(`[probative-seal] ALERTE : chaîne rompue au seq ${brokenSeq}`)
-      return json({ seal: inserted, actor: actorId }, 201)
+      return json({ seal: inserted }, 201)
     }
 
     return json({ error: 'Action inconnue' }, 400)

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { ShieldCheck, RefreshCw, Plug } from 'lucide-react'
 import { invokeEdgeFunction } from '../../lib/invokeEdgeFunction'
 import { useToast } from '../../hooks/useToast'
+import { useCabinetPermissions } from '../../hooks/useCabinetPermissions'
 import { ErrorAlert } from '../../components/ui/ErrorAlert'
 import type { ConnectorIntegration } from '../../types/database.types'
 import type { ConnectorDescriptor } from './connectors'
@@ -15,6 +16,7 @@ interface Props {
 /** Connexion / état d'un connecteur + déclenchement d'une collecte (RFC 0014). */
 export function ConnectorCard({ descriptor, integration, onChanged }: Props): JSX.Element {
   const toast = useToast()
+  const { canEditOrganization } = useCabinetPermissions()
   const [values, setValues] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
@@ -55,7 +57,7 @@ export function ConnectorCard({ descriptor, integration, onChanged }: Props): JS
               </p>
             </div>
           </div>
-          <button onClick={collect} disabled={busy}
+          <button onClick={collect} disabled={busy || !canEditOrganization}
             className="flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold bg-forest-700 text-white hover:bg-forest-900 disabled:opacity-50">
             <RefreshCw size={14} /> {busy ? 'Collecte...' : 'Collecter maintenant'}
           </button>
@@ -70,7 +72,7 @@ export function ConnectorCard({ descriptor, integration, onChanged }: Props): JS
         <div className="w-9 h-9 rounded-lg bg-gold-50 flex items-center justify-center"><Plug size={18} className="text-gold-700" /></div>
         <div>
           <p className="text-[13px] font-semibold text-gray-900">Connecter {descriptor.label}</p>
-          <p className="text-[11px] text-gray-500">{descriptor.hint}</p>
+          <p className="text-[11px] text-gray-500">{canEditOrganization ? descriptor.hint : "Seule une personne pouvant modifier l'organisation peut connecter cet outil."}</p>
         </div>
       </div>
       {formError && <div className="mb-3"><ErrorAlert message={formError} /></div>}
@@ -81,7 +83,7 @@ export function ConnectorCard({ descriptor, integration, onChanged }: Props): JS
             className="px-3 py-2 border border-gray-200 rounded-lg text-[12px] outline-none focus:border-forest-500 focus:ring-2 focus:ring-forest-100" />
         ))}
       </div>
-      <button onClick={connect} disabled={busy}
+      <button onClick={connect} disabled={busy || !canEditOrganization}
         className="mt-3 flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold bg-forest-700 text-white hover:bg-forest-900 disabled:opacity-50">
         <Plug size={14} /> {busy ? 'Connexion...' : 'Connecter'}
       </button>

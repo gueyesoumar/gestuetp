@@ -1,5 +1,6 @@
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
+import { isInMissionTeam, NOT_IN_TEAM } from '../_shared/mission-team.ts'
 import { mfaRefusal } from '../_shared/mfa.ts'
 
 Deno.serve(async (req) => {
@@ -70,7 +71,7 @@ Deno.serve(async (req) => {
     // 3. Verifier la mission
     const { data: mission } = await supabaseAdmin
       .from('missions')
-      .select('id, cabinet_id')
+      .select('id, cabinet_id, lead_auditor_id, associate_id')
       .eq('id', mission_id)
       .single()
 
@@ -84,6 +85,12 @@ Deno.serve(async (req) => {
     if (mission.cabinet_id !== callerProfile.organization_id) {
       return new Response(
         JSON.stringify({ error: 'Accès interdit' }),
+        { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      )
+    }
+    if (!(await isInMissionTeam(supabaseAdmin, callerProfile.id, mission))) {
+      return new Response(
+        JSON.stringify({ error: NOT_IN_TEAM }),
         { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       )
     }

@@ -1,6 +1,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { authenticateCaller } from '../_shared/auth.ts'
+import { hasCabinetPerm } from '../_shared/cabinet-permissions.ts'
 import { requireEntitlement } from '../_shared/require-entitlement.ts'
 
 /**
@@ -39,6 +40,9 @@ Deno.serve(async (req) => {
     if (!auth.ok) return json({ error: auth.message }, auth.status)
     const caller = auth.profile
     if (caller.role === 'client') return json({ error: 'Accès refusé' }, 403)
+    if (!(await hasCabinetPerm(admin, caller.id, 'can_handle_incidents'))) {
+      return json({ error: 'Vous n\'avez pas la permission de traiter les actions correctives.' }, 403)
+    }
 
     const { data: callerOrg } = await admin.from('organizations').select('types').eq('id', caller.organization_id).single()
     if (!(Array.isArray(callerOrg?.types) && callerOrg!.types.includes('group'))) {

@@ -18,13 +18,15 @@ const fmtDate = (d: string | null): string =>
 
 interface Props {
   action: TrackedAction
+  canIssueMeasures: boolean
+  canHandleIncidents: boolean
   onOpenDetail: (action: TrackedAction) => void
   onOpenMission: (missionId: string) => void
   onEscalate: (action: TrackedAction) => void
   onChanged: () => void
 }
 
-export function ActionTrackingRow({ action: a, onOpenDetail, onOpenMission, onEscalate, onChanged }: Props): JSX.Element {
+export function ActionTrackingRow({ action: a, canIssueMeasures, canHandleIncidents, onOpenDetail, onOpenMission, onEscalate, onChanged }: Props): JSX.Element {
   const toast = useToast()
   const { busy, setStatus } = useManualAction()
   const cls = CLASS_BADGE[a.finding_classification]
@@ -58,13 +60,13 @@ export function ActionTrackingRow({ action: a, onOpenDetail, onOpenMission, onEs
         </p>
       </button>
       <div className="flex-shrink-0 flex items-center gap-1">
-        {a.status !== 'closed' && (
+        {canIssueMeasures && a.status !== 'closed' && (
           <button onClick={() => onEscalate(a)} className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-orange-700 hover:bg-orange-50 rounded-lg" title="Escalader en mesure">
             <ArrowUpCircle size={13} /> Escalader
           </button>
         )}
         {isManual ? (
-          a.status === 'closed' ? (
+          !canHandleIncidents ? null : a.status === 'closed' ? (
             <button onClick={() => void toggle('open')} disabled={busy} className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-gray-600 hover:bg-gray-100 rounded-lg disabled:opacity-50">
               <RotateCcw size={13} /> Rouvrir
             </button>
