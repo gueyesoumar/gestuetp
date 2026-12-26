@@ -1,6 +1,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
+import { mfaRefusal } from '../_shared/mfa.ts'
 import { hasCabinetPerm } from '../_shared/cabinet-permissions.ts'
 import { logActivity } from '../_shared/audit-log.ts'
 
@@ -133,6 +134,8 @@ Deno.serve(async (req) => {
     const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
     const token = (req.headers.get('Authorization') ?? '').replace('Bearer ', '')
     if (!token) return json({ error: 'Non autorisé' }, 401)
+    const mfaDenied = mfaRefusal(token, corsHeaders)
+    if (mfaDenied) return mfaDenied
     const { data: { user }, error: authError } = await admin.auth.getUser(token)
     if (authError || !user) return json({ error: 'Non autorisé' }, 401)
 

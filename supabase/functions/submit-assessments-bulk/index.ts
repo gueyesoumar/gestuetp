@@ -1,5 +1,6 @@
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
+import { mfaRefusal } from '../_shared/mfa.ts'
 
 // Soumission de masse « Marquer conforme & soumettre » (voie express Conforme, RFC UX Lot 3).
 //
@@ -35,6 +36,8 @@ Deno.serve(async (req) => {
 
     // 1. Appelant
     const token = authHeader.replace('Bearer ', '')
+    const mfaDenied = mfaRefusal(token, corsHeaders)
+    if (mfaDenied) return mfaDenied
     const { data: { user: caller }, error: authError } = await admin.auth.getUser(token)
     if (authError || !caller) return json({ error: 'Non autorisé' }, 401)
 

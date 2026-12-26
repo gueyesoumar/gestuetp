@@ -5,6 +5,7 @@
 
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
+import { mfaRefusal } from '../_shared/mfa.ts'
 
 interface ClosePayload {
   cycle_id: string
@@ -59,6 +60,8 @@ Deno.serve(async (req) => {
     )
 
     const token = authHeader.replace('Bearer ', '')
+    const mfaDenied = mfaRefusal(token, corsHeaders)
+    if (mfaDenied) return mfaDenied
     const { data: { user: caller }, error: authErr } = await admin.auth.getUser(token)
     if (authErr || !caller) {
       return new Response(
