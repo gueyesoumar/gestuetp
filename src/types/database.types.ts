@@ -281,6 +281,8 @@ export interface PlatformRolePermissions {
   can_manage_risks?: boolean
   can_manage_policies?: boolean
   can_approve_policies?: boolean
+  can_issue_measures?: boolean
+  can_handle_incidents?: boolean
   dashboard_views?: DashboardView[]
   default_dashboard_view?: DashboardView
   /** Permissions groupe (optionnelles, ignorées pour les cabinets classiques) */

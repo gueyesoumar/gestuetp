@@ -1,6 +1,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { authenticateCaller } from '../_shared/auth.ts'
+import { hasCabinetPerm } from '../_shared/cabinet-permissions.ts'
 
 // Gëstu Regul (M5) : déclaration et suivi d'incidents cyber. Chaque acte est
 // ancré dans probative_log (S1). Écritures réservées à cette fonction (service_role).
@@ -48,6 +49,10 @@ Deno.serve(async (req) => {
     if (!auth.ok) return json({ error: auth.message }, auth.status)
     const caller = auth.profile
     const isClient = caller.role === 'client'
+    // L'entité supervisée déclare librement ; côté superviseur, une permission est requise.
+    if (!isClient && !(await hasCabinetPerm(admin, caller.id, 'can_handle_incidents'))) {
+      return json({ error: 'Vous n\'avez pas la permission de traiter les incidents.' }, 403)
+    }
 
     // Périmètre autorisé : assujetti = org(s) de son contact portail (entity_org_id,
     // scope canonique M7 — PAS organization_id, ambigu côté client) ; staff = sous-arbre.
@@ -85,6 +90,10 @@ Deno.serve(async (req) => {
       if (isClient && allowed.size === 1) entityId = [...allowed][0]
       if (!allowed.has(entityId)) return json({ error: 'Assujetti hors de votre périmètre' }, 403)
       if (!body.title?.trim()) return json({ error: 'Titre requis' }, 400)
+      if (body.mission_id) {
+        const { data: mis } = await admin.from('missions').select('client_id').eq('id', body.mission_id).maybeSingle()
+        if (!mis || mis.client_id !== entityId) return json({ error: "La mission ne correspond pas à l'entité" }, 400)
+      }
       if (!body.category || !CATEGORIES.includes(body.category)) return json({ error: 'Catégorie invalide' }, 400)
       if (!body.severity || !SEVERITIES.includes(body.severity)) return json({ error: 'Gravité invalide' }, 400)
 

@@ -28,6 +28,8 @@ export interface CabinetPermissions {
   canManageRisks: boolean
   canManagePolicies: boolean
   canApprovePolicies: boolean
+  canIssueMeasures: boolean
+  canHandleIncidents: boolean
   canManageWorkflow: boolean
   loading: boolean
 }
@@ -46,6 +48,8 @@ const DEFAULT_PERMS: Omit<CabinetPermissions, 'loading'> = {
   canManageRisks: false,
   canManagePolicies: false,
   canApprovePolicies: false,
+  canIssueMeasures: false,
+  canHandleIncidents: false,
   canManageWorkflow: false,
 }
 
@@ -63,6 +67,8 @@ const ALL_TRUE: Omit<CabinetPermissions, 'loading'> = {
   canManageRisks: true,
   canManagePolicies: true,
   canApprovePolicies: true,
+  canIssueMeasures: true,
+  canHandleIncidents: true,
   canManageWorkflow: true,
 }
 
@@ -120,6 +126,8 @@ export function useCabinetPermissions(): CabinetPermissions {
           if (p.can_manage_risks) acc.canManageRisks = true
           if (p.can_manage_policies) acc.canManagePolicies = true
           if (p.can_approve_policies) acc.canApprovePolicies = true
+          if (p.can_issue_measures) acc.canIssueMeasures = true
+          if (p.can_handle_incidents) acc.canHandleIncidents = true
           if (p.can_manage_workflow) acc.canManageWorkflow = true
         }
 

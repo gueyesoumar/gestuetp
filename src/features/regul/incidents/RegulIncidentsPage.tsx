@@ -4,6 +4,7 @@ import { useIncidents, type Incident } from './useIncidents'
 import { useSubsidiaries } from '../../group-module/useSubsidiaries'
 import { IncidentDeclareModal } from './IncidentDeclareModal'
 import { IncidentDetailPanel } from './IncidentDetailPanel'
+import { useCabinetPermissions } from '../../../hooks/useCabinetPermissions'
 import { LoadingSpinner } from '../../../components/ui/LoadingSpinner'
 import { EmptyState } from '../../../components/ui/EmptyState'
 import { INCIDENT_CATEGORY_LABELS, INCIDENT_SEVERITY_LABELS, INCIDENT_STATUS_LABELS } from '../../../lib/constants'
@@ -23,6 +24,7 @@ function deadlineLate(inc: Incident): boolean {
 export function RegulIncidentsPage(): JSX.Element {
   const { incidents, loading, refresh } = useIncidents()
   const { subsidiaries } = useSubsidiaries()
+  const { canHandleIncidents } = useCabinetPermissions()
   const [declaring, setDeclaring] = useState(false)
   const [selected, setSelected] = useState<Incident | null>(null)
 
@@ -42,9 +44,11 @@ export function RegulIncidentsPage(): JSX.Element {
           <h1 className="text-xl font-semibold text-gray-900">Incidents</h1>
           <p className="mt-1 text-[13px] text-gray-500">Incidents cyber déclarés par les assujettis et leur traitement.</p>
         </div>
-        <button onClick={() => setDeclaring(true)} className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-forest-700 text-white rounded-lg text-xs font-semibold hover:bg-forest-900 shrink-0">
-          <Plus size={15} /> Déclarer
-        </button>
+        {canHandleIncidents && (
+          <button onClick={() => setDeclaring(true)} className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-forest-700 text-white rounded-lg text-xs font-semibold hover:bg-forest-900 shrink-0">
+            <Plus size={15} /> Déclarer
+          </button>
+        )}
       </div>
 
       {incidents.length === 0 ? (
@@ -83,7 +87,7 @@ export function RegulIncidentsPage(): JSX.Element {
       )}
 
       {declaring && <IncidentDeclareModal subsidiaries={assujettis} onClose={() => setDeclaring(false)} onSuccess={refresh} />}
-      {selected && <IncidentDetailPanel incident={selected} entityName={nameOf(selected.entity_id)} onClose={() => setSelected(null)} onChanged={() => { refresh(); setSelected(null) }} />}
+      {selected && <IncidentDetailPanel incident={selected} entityName={nameOf(selected.entity_id)} readOnly={!canHandleIncidents} onClose={() => setSelected(null)} onChanged={() => { refresh(); setSelected(null) }} />}
     </div>
   )
 }
