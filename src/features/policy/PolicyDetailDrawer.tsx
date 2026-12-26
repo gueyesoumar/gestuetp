@@ -3,6 +3,7 @@ import { X, FileText, ShieldCheck, ExternalLink, Plus, Trash2, Link2 } from 'luc
 import { usePolicyDetail } from './usePolicyDetail'
 import { usePolicyControls, type ControlOption, type LinkedControl } from './usePolicyControls'
 import { PolicyAttestations } from './PolicyAttestations'
+import { useCabinetPermissions } from '../../hooks/useCabinetPermissions'
 import {
   POLICY_STATUS, POLICY_PROVENANCE, SCORE_DIMENSION_LABELS, SCORE_DIMENSION_COLORS,
 } from '../../lib/constants'
@@ -12,11 +13,12 @@ const label = (arr: ReadonlyArray<{ value: string; label: string }>, v: string):
 const fmt = (iso: string | null): string => iso ? new Date(iso).toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' }) : '-'
 
 export function PolicyDetailDrawer({ policy, onClose, onChanged }: { policy: Policy; onClose: () => void; onChanged: () => void }): JSX.Element {
-  const { versions, loading, signedUrl, approveVersion } = usePolicyDetail(policy.id)
+  const { versions, loading, signedUrl, approve } = usePolicyDetail(policy.id)
+  const { canManagePolicies, canApprovePolicies } = useCabinetPermissions()
   const links = usePolicyControls(policy.id)
   const current = versions.find((v) => v.id === policy.current_version_id) ?? versions[0] ?? null
   const dimColor = policy.dimension ? SCORE_DIMENSION_COLORS[policy.dimension] : '#94A3B8'
-  const canApprove = current && !current.approved_at && (policy.status === 'draft' || policy.status === 'in_review' || policy.status === 'revision')
+  const canApprove = canApprovePolicies && current && (policy.status === 'draft' || policy.status === 'in_review' || policy.status === 'revision')
 
   const openFile = async (path: string): Promise<void> => {
     const url = await signedUrl(path)
@@ -59,7 +61,7 @@ export function PolicyDetailDrawer({ policy, onClose, onChanged }: { policy: Pol
                 <div className="text-[13px] text-gray-700 whitespace-pre-wrap leading-relaxed font-serif" style={{ fontFamily: 'Iowan Old Style, Palatino, Georgia, serif' }}>{current.content || '(vide)'}</div>
               )}
             {canApprove && (
-              <button onClick={() => void approveVersion(current.id).then(onChanged)}
+              <button onClick={() => void approve().then((ok) => { if (ok) onChanged() })}
                 className="mt-4 inline-flex items-center gap-1.5 px-3 py-2 text-[13px] font-semibold text-white bg-[#B8891F] rounded-lg hover:brightness-110">
                 <ShieldCheck size={15} /> Approuver &amp; sceller cette version
               </button>
@@ -82,7 +84,7 @@ export function PolicyDetailDrawer({ policy, onClose, onChanged }: { policy: Pol
           </div>
 
           {/* Double attestation : adoption + application effective */}
-          <PolicyAttestations policy={policy} versionId={current?.id ?? null} onChanged={() => { /* le hook rafraîchit ses compteurs */ }} />
+          <PolicyAttestations policy={policy} versionId={current?.id ?? null} canAttest={canApprovePolicies} onChanged={() => { /* le hook rafraîchit ses compteurs */ }} />
 
           {/* Contrôles satisfaits (Policy-as-Evidence) */}
           <div>
@@ -95,12 +97,12 @@ export function PolicyDetailDrawer({ policy, onClose, onChanged }: { policy: Pol
                   {links.controls.map((c) => (
                     <span key={c.linkId} className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 bg-gray-50 px-2.5 py-1 text-[11px]">
                       <span className="font-mono font-semibold text-forest-800">{c.code}</span>
-                      <button onClick={() => void links.unlink(c.linkId)} className="text-gray-400 hover:text-red-600"><Trash2 size={11} /></button>
+                      {canManagePolicies && <button onClick={() => void links.unlink(c.linkId)} className="text-gray-400 hover:text-red-600"><Trash2 size={11} /></button>}
                     </span>
                   ))}
                 </div>
               )}
-            <ControlLinker existing={links.controls} onSearch={links.search} onLink={links.link} />
+            {canManagePolicies && <ControlLinker existing={links.controls} onSearch={links.search} onLink={links.link} />}
             <p className="text-[10px] text-gray-400 mt-2 leading-snug">La politique apparaît comme <b>preuve candidate</b> sur ces contrôles (force graduée selon son statut). L&apos;auditeur reste maître de la conformité.</p>
           </div>
         </div>

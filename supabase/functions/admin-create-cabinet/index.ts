@@ -112,6 +112,7 @@ Deno.serve(async (req) => {
           can_create_mission: true, can_assign_team: true, can_be_lead: true, can_designate_lead: true,
           can_delete_mission: true, can_manage_members: true, can_manage_clients: true,
           can_edit_organization: true, can_manage_roles: true, can_view_audit_trail: true,
+          can_manage_risks: true, can_manage_policies: true, can_approve_policies: true,
           can_manage_vendors: true, can_manage_report_templates: true,
           can_manage_sectors: true, can_generate_national_report: true,
         },

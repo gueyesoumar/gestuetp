@@ -8,7 +8,8 @@ interface Props {
   threshold: number
   isAboveThreshold: (n: number) => boolean
   onOpen: (s: ScenarioRow) => void
-  onDelete: (id: string) => void
+  /** Absent : l'utilisateur ne peut pas supprimer. */
+  onDelete?: (id: string) => void
 }
 
 /** Tableau du registre de risque propre à l'organisation (extrait de RiskRegisterPage). */
@@ -46,7 +47,7 @@ export function RiskScenarioTable({ rows, threshold, isAboveThreshold, onOpen, o
               <td className="px-4 py-3"><LifecycleChip v={s.lifecycle_status} /></td>
               <td className="px-4 py-3 text-gray-600">{treatmentLabel(s.treatment)}</td>
               <td className="px-4 py-3 text-right">
-                <DeleteScenarioButton title={s.title} onConfirm={() => onDelete(s.id)} />
+                {onDelete && <DeleteScenarioButton title={s.title} onConfirm={() => onDelete(s.id)} />}
               </td>
             </tr>
           ))}

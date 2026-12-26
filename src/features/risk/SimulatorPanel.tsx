@@ -19,11 +19,13 @@ interface Props {
   commitLabel: string
   busyLabel: string
   onCommit: (labels: string[]) => Promise<boolean>
+  /** Simuler reste possible ; seul l'ajout au plan demande la permission. */
+  canCommit?: boolean
 }
 
 /** Panneau de simulation partagé (RFC 0017 G1 + #7) : leviers = barrières candidates
  *  du risque + catalogue par dimension ; avant→après vs seuil ; action de validation. */
-export function SimulatorPanel({ scenario, base, bump, threshold, commitLabel, busyLabel, onCommit }: Props): JSX.Element {
+export function SimulatorPanel({ scenario, base, bump, threshold, commitLabel, busyLabel, onCommit, canCommit = true }: Props): JSX.Element {
   const [checked, setChecked] = useState<Set<string>>(new Set())
   const [busy, setBusy] = useState(false)
 
@@ -95,7 +97,7 @@ export function SimulatorPanel({ scenario, base, bump, threshold, commitLabel, b
         <p className="text-[12px] mt-3 text-center" style={{ color: under ? '#1B7A43' : '#B34A31' }}>
           {under ? "Résiduel projeté sous le seuil d'acceptation." : 'Résiduel projeté encore au-dessus du seuil.'}
         </p>
-        <button onClick={() => void commit()} disabled={busy || checked.size === 0}
+        <button onClick={() => void commit()} disabled={busy || !canCommit || checked.size === 0} title={canCommit ? undefined : 'Votre rôle ne permet pas de modifier le plan'}
           className="mt-4 w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-sm font-semibold text-white bg-forest-700 rounded-lg hover:bg-forest-900 disabled:opacity-50">
           <Plus size={16} /> {busy ? busyLabel : `${commitLabel}${checked.size > 0 ? ` (${checked.size})` : ''}`}
         </button>

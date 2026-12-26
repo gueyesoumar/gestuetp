@@ -277,6 +277,10 @@ export interface PlatformRolePermissions {
   can_manage_workflow?: boolean
   /** Accès à la piste d'audit (F6, migration 00179). */
   can_view_audit_trail?: boolean
+  /** Risques et politiques (migration 00384). */
+  can_manage_risks?: boolean
+  can_manage_policies?: boolean
+  can_approve_policies?: boolean
   /** Édition des critères de risque de l'org (RFC 0017 Lot 1, migration 00309). */
   can_manage_risk_criteria?: boolean
   /** Acceptation formelle d'un risque résiduel (RFC 0017 Lot 3, migration 00313). */
