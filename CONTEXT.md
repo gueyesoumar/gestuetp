@@ -40,7 +40,7 @@ Fonds travaillant avec des start-ups/PMEs souhaitant :
 | Backend / BDD | Supabase (Auth, Database, Storage, RLS) |
 | Email | Resend |
 | IDE | VS Code + Claude Code |
-| Repo | github.com/gueyesoumar/gestuetp |
+| Repo | github.com/Gestu-Group/gestuetp |
 
 ---
 

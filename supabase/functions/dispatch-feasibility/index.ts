@@ -28,7 +28,7 @@ Deno.serve(async (req: Request) => {
     if (!flag?.is_globally_enabled) return json({ error: 'Agent de faisabilite desactive.' }, 403)
 
     const ghToken = Deno.env.get('GITHUB_DISPATCH_TOKEN')
-    const ghRepo = Deno.env.get('GITHUB_REPO')          // ex: gueyesoumar/gestuetp
+    const ghRepo = Deno.env.get('GITHUB_REPO')          // ex: Gestu-Group/gestuetp
     const ghRef = Deno.env.get('FEASIBILITY_WORKFLOW_REF') ?? 'main'
     if (!ghToken || !ghRepo) return json({ error: 'Dispatch non configure.' }, 500)
 
