@@ -2,6 +2,8 @@ import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { logAiCall, estimateCostUsd } from '../_shared/log-ai-call.ts'
 import { authenticateCaller } from '../_shared/auth.ts'
+import { isAiEnabled } from '../_shared/ai-guard.ts'
+import { AI_LIMIT_MESSAGES, checkAiLimit } from '../_shared/ai-budget.ts'
 import { buildSystem, TOURS } from './platform-map.ts'
 
 // Assistant d'onboarding (RFC 0011, data-facing, LECTURE SEULE). Staff/owner + gate flag.
@@ -140,6 +142,12 @@ Deno.serve(async (req: Request) => {
   try { payloadIn = await req.json() } catch { return json({ error: 'Corps invalide' }, 400) }
   const question = (payloadIn.question || '').toString().trim()
   if (!question) return json({ error: 'question requise' }, 400)
+
+  const orgId = auth.profile.organization_id
+  if (!(await isAiEnabled(admin, orgId))) return json({ error: "L'IA est désactivée pour votre organisation." }, 403)
+  // Super-administration : non plafonnée.
+  const limit = isOwner ? null : await checkAiLimit(admin, orgId, auth.profile.id, 'interactive')
+  if (limit) return json({ error: AI_LIMIT_MESSAGES[limit] }, 429)
 
   const audiences = isOwner ? ['all', 'staff', 'client'] : ['all', 'staff']
   const model = payloadIn.deep ? SONNET : HAIKU

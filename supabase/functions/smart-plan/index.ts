@@ -2,7 +2,8 @@ import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import { getClientContext } from '../_shared/client-context.ts'
 import { logAiCall } from '../_shared/log-ai-call.ts'
-import { authenticateCaller, sameCabinet, ACCESS_DENIED } from '../_shared/auth.ts'
+import { authenticateCaller } from '../_shared/auth.ts'
+import { requireMissionTeam } from '../_shared/mission-team.ts'
 import { guardAiExposure } from '../_shared/ai-gate.ts'
 
 const SYSTEM_PROMPT = `Tu es un expert en audit SI. Pour chaque contrôle, tu détermines le risk_level, les audit_techniques, et l'auditor_id.
@@ -61,18 +62,18 @@ Deno.serve(async (req) => {
         { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
     }
 
+    const team = await requireMissionTeam(supabaseAdmin, caller, mission_id)
+    if (!team.ok) {
+      return new Response(JSON.stringify({ error: team.message }),
+        { status: team.status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
+    }
+
     // Fetch mission context (compact queries)
     const { data: mission } = await supabaseAdmin
       .from('missions').select('name, framework_id, client_id, cabinet_id, framework:frameworks(name, version)').eq('id', mission_id).single()
     if (!mission) {
       return new Response(JSON.stringify({ error: 'Mission introuvable' }),
         { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
-    }
-
-    // La mission doit appartenir au cabinet de l'appelant
-    if (!sameCabinet(caller, (mission as { cabinet_id?: string }).cabinet_id)) {
-      return new Response(JSON.stringify({ error: ACCESS_DENIED }),
-        { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
     }
 
     const { data: domains } = await supabaseAdmin
@@ -159,7 +160,8 @@ Génère le JSON pour CHAQUE contrôle. Format: {"controls":[{"id":"uuid","risk_
       text: prompt,
       destination: `anthropic:${MODEL}`,
       functionName: 'smart-plan',
-      actorUserId: (caller as { id?: string | null }).id ?? null,
+      actorUserId: caller.id,
+      usage: 'interactive',
       targetType: 'mission',
       targetId: mission_id,
     })
@@ -193,7 +195,7 @@ Génère le JSON pour CHAQUE contrôle. Format: {"controls":[{"id":"uuid","risk_
     if (!claudeRes.ok) {
       const errText = await claudeRes.text()
       console.error('[smart-plan] Claude API error:', claudeRes.status, errText.slice(0, 500))
-      void logAiCall({ admin: supabaseAdmin, function_name: 'smart-plan', model: MODEL, input_tokens: null, output_tokens: null, success: false, error_message: `${claudeRes.status}: ${errText.slice(0, 200)}`, duration_ms: Date.now() - startedAt, mission_id, organization_id: cabinetIdForLog, user_id: null, exposure })
+      void logAiCall({ admin: supabaseAdmin, function_name: 'smart-plan', model: MODEL, input_tokens: null, output_tokens: null, success: false, error_message: `${claudeRes.status}: ${errText.slice(0, 200)}`, duration_ms: Date.now() - startedAt, mission_id, organization_id: cabinetIdForLog, user_id: caller.id, exposure })
       return new Response(JSON.stringify({ error: `Erreur Claude: ${claudeRes.status}` }),
         { status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
     }
@@ -201,7 +203,7 @@ Génère le JSON pour CHAQUE contrôle. Format: {"controls":[{"id":"uuid","risk_
     const claudeData = await claudeRes.json()
     const rawContent = claudeData.content?.[0]?.text ?? ''
     console.log('[smart-plan] Raw response length:', rawContent.length, 'stop_reason:', claudeData.stop_reason)
-    void logAiCall({ admin: supabaseAdmin, function_name: 'smart-plan', model: MODEL, input_tokens: claudeData.usage?.input_tokens ?? null, output_tokens: claudeData.usage?.output_tokens ?? null, success: true, duration_ms: Date.now() - startedAt, mission_id, organization_id: cabinetIdForLog, user_id: null, exposure })
+    void logAiCall({ admin: supabaseAdmin, function_name: 'smart-plan', model: MODEL, input_tokens: claudeData.usage?.input_tokens ?? null, output_tokens: claudeData.usage?.output_tokens ?? null, success: true, duration_ms: Date.now() - startedAt, mission_id, organization_id: cabinetIdForLog, user_id: caller.id, exposure })
 
     // Reconstruct JSON (we prefilled '{"controls":[')
     const fullJson = '{"controls":[' + rawContent

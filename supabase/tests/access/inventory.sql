@@ -14,7 +14,7 @@ fonctions_admises (nom, raison) as (values
 ),
 -- Tables fermées à tous : RLS active sans aucune règle, lues seulement par le serveur.
 tables_serveur (nom) as (values
-  ('password_history'), ('password_setup_tokens'), ('risk_directive_evidence'), ('vendor_evidence')
+  ('ai_usage_requests'), ('password_history'), ('password_setup_tokens'), ('risk_directive_evidence'), ('vendor_evidence')
 ),
 buckets_publics (nom) as (values
   ('cabinet-branding'), ('client-branding'), ('organization-logos'), ('help-media')

@@ -1,6 +1,5 @@
-import { Sparkles, ClipboardList } from 'lucide-react'
+import { ClipboardList } from 'lucide-react'
 import { useAuth } from '../../../../hooks/useAuth'
-import { useFeatureFlag } from '../../../../hooks/useFeatureFlag'
 import { useMissionQuestionnaire } from '../../../missions/useMissionQuestionnaire'
 import { useMissionDocuments } from '../../../missions/useMissionDocuments'
 import { useClientExpectedDocuments } from '../../smart-interview/useClientExpectedDocuments'
@@ -19,12 +18,14 @@ interface Props {
   onRefetch: () => void
 }
 
+/**
+ * Pré-remplissage IA masqué : la fonction serveur est réservée à l'équipe de mission, donc toujours
+ * refusée à un contact client. À rouvrir avec un contrôle des documents que l'IA peut citer.
+ */
+const PREFILL_ENABLED = false
+
 export function ClientExchangesTab({ mission, canContribute }: Props): JSX.Element {
   const { profile } = useAuth()
-  const smartInterviewFlag = useFeatureFlag('smart_interview_portal')
-  // Le questionnaire (saisie manuelle) s'affiche toujours ; le flag ne conditionne que
-  // la couche de pré-remplissage IA (RFC 0016 : découplage questionnaire / IA).
-  const aiEnabled = !smartInterviewFlag.loading && smartInterviewFlag.enabled
 
   const { instance, questions, responses, loading: qLoading } = useMissionQuestionnaire(mission.id)
   const { documents, uploading, refetch: refetchDocs } = useMissionDocuments(mission.id)
@@ -63,23 +64,21 @@ export function ClientExchangesTab({ mission, canContribute }: Props): JSX.Eleme
         declinedCount={declinedCount}
         coveredControls={coveredControls}
         totalControls={totalControls}
-        aiEnabled={aiEnabled}
+        aiEnabled={PREFILL_ENABLED}
         upload={upload}
         decline={decline}
       />
 
-      {/* --- SECTION: Questionnaire (toujours visible ; IA optionnelle selon le flag) --- */}
+      {/* --- SECTION: Questionnaire (toujours visible) --- */}
       <section>
         <div className="flex items-center gap-2 mb-3">
-          {aiEnabled
-            ? <Sparkles size={15} className="text-gold-500" />
-            : <ClipboardList size={15} className="text-forest-600" />}
-          <h3 className="text-sm font-bold">{aiEnabled ? 'Questionnaire intelligent' : 'Questionnaire'}</h3>
+          <ClipboardList size={15} className="text-forest-600" />
+          <h3 className="text-sm font-bold">Questionnaire</h3>
         </div>
         {qLoading ? (
           <div className="bg-white border border-gray-200 rounded-xl p-5 text-center"><p className="text-xs text-gray-400">Chargement...</p></div>
         ) : instance && questions.length > 0 ? (
-          <SmartInterviewContainer missionId={mission.id} missionName={mission.name} questions={questions} instanceId={instance.id} userId={profile?.id ?? null} initialResponses={initialResponses} readOnly={!canContribute} documentsCount={documents.length} aiEnabled={aiEnabled} />
+          <SmartInterviewContainer missionId={mission.id} missionName={mission.name} questions={questions} instanceId={instance.id} userId={profile?.id ?? null} initialResponses={initialResponses} readOnly={!canContribute} documentsCount={documents.length} aiEnabled={PREFILL_ENABLED} />
         ) : (
           <div className="bg-white border border-gray-200 rounded-xl p-5 text-center"><p className="text-xs text-gray-400">Aucun questionnaire pour cette mission.</p></div>
         )}

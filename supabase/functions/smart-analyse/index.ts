@@ -3,7 +3,8 @@ import { corsHeaders } from '../_shared/cors.ts'
 import { getClientContext } from '../_shared/client-context.ts'
 import { logAiCall } from '../_shared/log-ai-call.ts'
 import { CLAUDE_SONNET } from '../_shared/models.ts'
-import { authenticateCaller, sameCabinet, ACCESS_DENIED } from '../_shared/auth.ts'
+import { authenticateCaller } from '../_shared/auth.ts'
+import { requireMissionTeam } from '../_shared/mission-team.ts'
 import { guardAiExposure, resolveAiConsent } from '../_shared/ai-gate.ts'
 import { rehydrate } from '../_shared/ai-pseudonymize.ts'
 
@@ -93,9 +94,18 @@ Deno.serve(async (req) => {
 
     const { mission_id, control_id, control_code, control_name, control_description, domain, observations, evidence_notes } = await req.json()
 
+    if (!mission_id) {
+      return new Response(JSON.stringify({ error: 'mission_id requis' }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
+    }
     if (!control_code || !control_name) {
       return new Response(JSON.stringify({ error: 'control_code et control_name requis' }),
         { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
+    }
+    const team = await requireMissionTeam(admin, caller, mission_id)
+    if (!team.ok) {
+      return new Response(JSON.stringify({ error: team.message }),
+        { status: team.status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
     }
 
     // -- 1. Fetch client context ----------------------------------------------
@@ -108,11 +118,6 @@ Deno.serve(async (req) => {
       if (!m) {
         return new Response(JSON.stringify({ error: 'Mission introuvable' }),
           { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
-      }
-      // Cloisonnement : la mission doit appartenir au cabinet de l'appelant
-      if (!sameCabinet(caller, (m as { cabinet_id?: string }).cabinet_id)) {
-        return new Response(JSON.stringify({ error: ACCESS_DENIED }),
-          { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
       }
       cabinetIdForLog = (m as { cabinet_id?: string }).cabinet_id ?? null
       if (m) {
@@ -442,7 +447,8 @@ JSON uniquement, en francais. Maximum ${MAX_FINDINGS} findings.`
       text: prompt,
       destination: `anthropic:${CLAUDE_SONNET}`,
       functionName: 'smart-analyse',
-      actorUserId: (caller as { id?: string | null }).id ?? null,
+      actorUserId: caller.id,
+      usage: 'interactive',
       targetType: 'mission',
       targetId: mission_id ?? null,
       rehydrates: true, // ré-hydratation de la réponse ci-dessous (P4)
@@ -501,13 +507,13 @@ JSON uniquement, en francais. Maximum ${MAX_FINDINGS} findings.`
         userMessage = 'Les documents fournis sont trop volumineux. Limite : 32 Mo par requete.'
       }
 
-      void logAiCall({ admin, function_name: 'smart-analyse', model: MODEL, input_tokens: null, output_tokens: null, success: false, error_message: `${claudeRes.status}: ${userMessage}`, duration_ms: Date.now() - startedAt, mission_id: mission_id ?? null, organization_id: cabinetIdForLog, user_id: null, exposure })
+      void logAiCall({ admin, function_name: 'smart-analyse', model: MODEL, input_tokens: null, output_tokens: null, success: false, error_message: `${claudeRes.status}: ${userMessage}`, duration_ms: Date.now() - startedAt, mission_id: mission_id ?? null, organization_id: cabinetIdForLog, user_id: caller.id, exposure })
       return new Response(JSON.stringify({ error: userMessage }),
         { status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
     }
 
     const data = await claudeRes.json()
-    void logAiCall({ admin, function_name: 'smart-analyse', model: MODEL, input_tokens: data.usage?.input_tokens ?? null, output_tokens: data.usage?.output_tokens ?? null, success: true, duration_ms: Date.now() - startedAt, mission_id: mission_id ?? null, organization_id: cabinetIdForLog, user_id: null, exposure })
+    void logAiCall({ admin, function_name: 'smart-analyse', model: MODEL, input_tokens: data.usage?.input_tokens ?? null, output_tokens: data.usage?.output_tokens ?? null, success: true, duration_ms: Date.now() - startedAt, mission_id: mission_id ?? null, organization_id: cabinetIdForLog, user_id: caller.id, exposure })
     // Ré-hydratation (P4) : si le texte envoyé a été pseudonymisé, on restaure les
     // vraies valeurs dans la réponse AVANT parsing. Les valeurs déterministes (email,
     // IBAN, tél...) ne contiennent pas de guillemet → sûr dans le JSON brut.

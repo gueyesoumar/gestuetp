@@ -1,7 +1,10 @@
 // Motifs de court-circuit renvoyés par le pipeline ai-gate (RFC 0012, P2) et leur
 // message utilisateur. Centralisé pour un libellé cohérent sur tous les appelants IA.
 
-export type AiSkipReason = 'cabinet_ai_disabled' | 'consent_required' | 'blocked' | string
+export type AiSkipReason =
+  | 'cabinet_ai_disabled' | 'consent_required' | 'blocked'
+  | 'ai_budget_reached' | 'ai_rate_limited' | 'ai_limit_unavailable'
+  | string
 
 export interface AiSkipNotice {
   tone: 'info' | 'warning' | 'blocked'
@@ -33,6 +36,24 @@ export function aiSkipNotice(reason: AiSkipReason): AiSkipNotice {
         tone: 'blocked',
         title: 'Envoi bloqué',
         message: 'Un secret (clé, mot de passe...) a été détecté dans le contenu. Il ne peut pas être transmis au modèle. Retirez-le du document avant de réessayer.',
+      }
+    case 'ai_budget_reached':
+      return {
+        tone: 'warning',
+        title: 'Budget IA du mois atteint',
+        message: "Votre organisation a utilisé son budget d'IA pour ce mois. Vous pouvez continuer manuellement.",
+      }
+    case 'ai_rate_limited':
+      return {
+        tone: 'info',
+        title: 'Trop de demandes',
+        message: "Vous avez lancé beaucoup de demandes d'IA. Réessayez dans une heure ou continuez manuellement.",
+      }
+    case 'ai_limit_unavailable':
+      return {
+        tone: 'info',
+        title: 'IA momentanément indisponible',
+        message: "Le budget d'IA n'a pas pu être vérifié. Réessayez plus tard ou continuez manuellement.",
       }
     default:
       return {

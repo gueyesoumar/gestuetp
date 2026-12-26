@@ -6,7 +6,7 @@
 export type EntitlementNature = 'module' | 'feature' | 'quota' | 'other'
 
 // Cles portant un plafond metre. Le prefixe `quota.` est tolere d'avance (Phase 2b).
-const QUOTA_KEYS = new Set(['users', 'missions'])
+const QUOTA_KEYS = new Set(['users', 'missions', 'ai_budget_usd'])
 
 function stripPrefix(key: string): string {
   const i = key.indexOf('.')
@@ -15,7 +15,7 @@ function stripPrefix(key: string): string {
 
 /**
  * Classe un droit (D-Mod-1, data-driven) :
- *  - quota  : cle de plafond connue (users, missions) ;
+ *  - quota  : cle de plafond connue (users, missions, ai_budget_usd) ;
  *  - module : capacite correspondant a un PRODUIT du catalogue (moduleCaps =
  *    capacites de product_capability : comply, supervision, risk, policy, vendor...) ;
  *  - feature: capacite de SOUS-FONCTIONNALITE (incidents, mesures, client_portal...)

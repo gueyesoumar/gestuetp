@@ -68,7 +68,7 @@ export function EntitlementConsole({ cabinetId }: { cabinetId: string }) {
           rows={features} format={format} onEdit={setEditing} emptyLabel="Aucune" />
       )}
 
-      <EntitlementGroup title="Quotas" subtitle="Plafonds d'usage (utilisateurs, missions)."
+      <EntitlementGroup title="Quotas" subtitle="Plafonds d'usage (utilisateurs, missions). Budget IA : clé ai_budget_usd, en dollars par mois, 20 par défaut."
         rows={quotas} format={format} onEdit={setEditing} emptyLabel="Aucun quota défini" />
 
       {others.length > 0 && (
