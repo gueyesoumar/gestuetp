@@ -50,6 +50,8 @@ Deno.serve(async (req) => {
     const auth = await authenticateCaller(admin, req)
     if (!auth.ok) return jsonResponse({ error: auth.message }, auth.status)
     const caller = auth.profile
+    // Réservé au personnel : un contact client consommerait l'IA aux frais du cabinet.
+    if (caller.role === 'client') return jsonResponse({ error: 'Accès refusé' }, 403)
 
     const anthropicKey = Deno.env.get('ANTHROPIC_API_KEY') ?? Deno.env.get('ANTHROPIC_KEY')
     if (!anthropicKey) return jsonResponse({ error: 'Cle API Anthropic non configuree' }, 500)
