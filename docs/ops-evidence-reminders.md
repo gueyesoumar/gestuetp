@@ -1,4 +1,4 @@
-# Configuration opérationnelle — Relances graduées
+# Configuration opérationnelle - Relances graduées
 
 Ce document décrit les étapes à effectuer après le déploiement du chantier #4
 (relances graduées sur les demandes de preuves).
@@ -11,7 +11,7 @@ Ce document décrit les étapes à effectuer après le déploiement du chantier 
 |----------|--------|------|
 | `RESEND_API_KEY` | clé API Resend | Déjà présente (utilisée par `_shared/resend.ts`) |
 | `RESEND_FROM_EMAIL` | `Gëstu Comply <noreply@gestucomply.com>` | Optionnel, fallback prévu |
-| `APP_BASE_URL` | `https://app.gestucomply.com` | URL publique de l'application — utilisée pour les liens dans les emails |
+| `APP_BASE_URL` | `https://app.gestucomply.com` | URL publique de l'application - utilisée pour les liens dans les emails |
 
 ## 2. Migrations à appliquer
 
@@ -36,45 +36,26 @@ supabase functions deploy evidence-reminders
 supabase functions deploy email-preferences
 ```
 
-## 4. Activation du cron (pg_cron + pg_net)
+## 4. Planification
 
-Dans Supabase Dashboard → Database → Extensions, activer :
-- `pg_cron`
-- `pg_net`
+**Relances désactivées.** La tâche `evidence-reminders-daily` est retirée par la migration 00392 : elle avait
+été créée à la main avec les valeurs d'exemple, et le contenu des relances reste à corriger.
 
-Puis exécuter dans le SQL Editor :
+Pour les réactiver après correction : écrire une migration sur le modèle de 00363, qui lit l'adresse et les
+clés dans Vault. Ne jamais copier la clé `service_role` dans une tâche planifiée.
 
-```sql
--- Planifie l'appel quotidien à 07:00 UTC.
--- Remplacer SUPABASE_PROJECT_REF par la ref du projet.
--- Remplacer SERVICE_ROLE_KEY par la clé service-role.
-SELECT cron.schedule(
-  'evidence-reminders-daily',
-  '0 7 * * *',
-  $$
-  SELECT net.http_post(
-    url := 'https://SUPABASE_PROJECT_REF.functions.supabase.co/evidence-reminders',
-    headers := jsonb_build_object(
-      'Content-Type', 'application/json',
-      'Authorization', 'Bearer SERVICE_ROLE_KEY'
-    ),
-    body := '{}'::jsonb
-  );
-  $$
-);
+Les clés des tâches planifiées se posent une fois par environnement, sans être affichées :
+
+```bash
+bash scripts/setup-scheduler-secrets.sh <ref-du-projet>
 ```
 
-Pour vérifier les jobs planifiés :
+Pour vérifier les tâches et leurs réponses :
 
 ```sql
-SELECT * FROM cron.job;
+SELECT jobname, schedule, active FROM cron.job;
 SELECT * FROM cron.job_run_details ORDER BY start_time DESC LIMIT 10;
-```
-
-Pour supprimer le job :
-
-```sql
-SELECT cron.unschedule('evidence-reminders-daily');
+SELECT status_code, error_msg, created FROM net._http_response ORDER BY created DESC LIMIT 10;
 ```
 
 ## 5. Configuration DNS du domaine d'envoi
