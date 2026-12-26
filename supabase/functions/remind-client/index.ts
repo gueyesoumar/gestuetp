@@ -1,5 +1,6 @@
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
+import { mfaRefusal } from '../_shared/mfa.ts'
 import { notifyMany } from '../_shared/notify.ts'
 
 // Relance des utilisateurs clients d'une mission (RFC n°17 Lot 3). Remplace l'insert
@@ -17,6 +18,8 @@ Deno.serve(async (req) => {
 
     const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
     const token = authHeader.replace('Bearer ', '')
+    const mfaDenied = mfaRefusal(token, corsHeaders)
+    if (mfaDenied) return mfaDenied
     const { data: { user: caller }, error: authError } = await admin.auth.getUser(token)
     if (authError || !caller) return json({ error: 'Non autorisé' }, 401)
 
