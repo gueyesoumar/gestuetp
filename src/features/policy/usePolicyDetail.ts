@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
-import { useAuth } from '../../hooks/useAuth'
+import { useToast } from '../../hooks/useToast'
+import { writeErrorMessage } from '../../lib/writeError'
 import type { PolicyVersion } from '../../types/database.types'
 
 /** Versions d'une politique + URL signée (fichier privé) + scellement d'approbation. */
@@ -9,9 +10,9 @@ export function usePolicyDetail(policyId: string): {
   loading: boolean
   refresh: () => void
   signedUrl: (path: string) => Promise<string | null>
-  approveVersion: (versionId: string) => Promise<void>
+  approve: () => Promise<boolean>
 } {
-  const { profile } = useAuth()
+  const toast = useToast()
   const [versions, setVersions] = useState<PolicyVersion[]>([])
   const [loading, setLoading] = useState(true)
   const [key, setKey] = useState(0)
@@ -38,15 +39,17 @@ export function usePolicyDetail(policyId: string): {
     return data?.signedUrl ?? null
   }, [])
 
-  // Sceller une version = l'approuver + faire passer la politique en « approuvée ».
-  const approveVersion = useCallback(async (versionId: string): Promise<void> => {
-    const now = new Date().toISOString()
-    const { error: vErr } = await supabase.from('policy_versions')
-      .update({ approved_by: profile?.id ?? null, approved_at: now } as never).eq('id', versionId)
-    if (vErr) { console.error('[approveVersion]', vErr.message); return }
-    await supabase.from('policies').update({ status: 'approved', approved_at: now } as never).eq('id', policyId)
+  // La base scelle la version courante et pose l'auteur et la date (migration 00384).
+  const approve = useCallback(async (): Promise<boolean> => {
+    const { data, error } = await supabase.from('policies').update({ status: 'approved' } as never).eq('id', policyId).select('id')
+    if (error || !data?.length) {
+      console.error('[approve policy]', error?.message ?? 'aucune ligne modifiée')
+      toast.error(writeErrorMessage(error))
+      return false
+    }
     refresh()
-  }, [policyId, profile?.id, refresh])
+    return true
+  }, [policyId, refresh, toast])
 
-  return { versions, loading, refresh, signedUrl, approveVersion }
+  return { versions, loading, refresh, signedUrl, approve }
 }

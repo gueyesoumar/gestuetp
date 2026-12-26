@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Plus, Trash2, ClipboardList } from 'lucide-react'
 import { useRiskRegister, type ScenarioRow } from './useRiskRegister'
+import { useCabinetPermissions } from '../../hooks/useCabinetPermissions'
 import { ScenarioFormModal } from './ScenarioFormModal'
 import { ScenarioBowtie } from './ScenarioBowtie'
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner'
@@ -13,6 +14,7 @@ const treatmentLabel = (v: string): string => RISK_TREATMENTS.find((t) => t.valu
 /** Registre des scénarios de risque : tableau, création, nœud papillon. */
 export function RiskRegisterPage(): JSX.Element {
   const reg = useRiskRegister()
+  const { canManageRisks } = useCabinetPermissions()
   const [modal, setModal] = useState(false)
   const [bowtie, setBowtie] = useState<ScenarioRow | null>(null)
 
@@ -26,13 +28,13 @@ export function RiskRegisterPage(): JSX.Element {
           <h1 className="text-xl font-semibold text-gray-900 flex items-center gap-2"><ClipboardList size={20} className="text-[#E07A5F]" /> Registre des risques</h1>
           <p className="mt-1 text-[13px] text-gray-500">Scénarios EBIOS RM — cliquez un scénario pour ouvrir son nœud papillon.</p>
         </div>
-        <button onClick={() => setModal(true)} className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-semibold text-white bg-forest-700 rounded-lg hover:bg-forest-900">
+        {canManageRisks && <button onClick={() => setModal(true)} className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-semibold text-white bg-forest-700 rounded-lg hover:bg-forest-900">
           <Plus size={16} /> Nouveau scénario
-        </button>
+        </button>}
       </div>
 
       {reg.scenarios.length === 0 ? (
-        <EmptyState title="Registre vide" description="Créez votre premier scénario de risque avec le bouton ci-dessus." />
+        <EmptyState title="Registre vide" description={canManageRisks ? 'Créez votre premier scénario de risque avec le bouton ci-dessus.' : 'Votre rôle permet de consulter les risques, pas d\'en créer.'} />
       ) : (
         <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white">
           <table className="w-full text-[13px]">
@@ -60,7 +62,7 @@ export function RiskRegisterPage(): JSX.Element {
                   <td className="px-4 py-3 font-semibold" style={{ color: s.exposure >= 60 ? '#C0392B' : s.exposure >= 30 ? '#B8860B' : '#27AE60' }}>{s.exposure}</td>
                   <td className="px-4 py-3 text-gray-600">{treatmentLabel(s.treatment)}</td>
                   <td className="px-4 py-3 text-right">
-                    <button onClick={() => void reg.deleteScenario(s.id)} className="text-gray-400 hover:text-red-600" aria-label="Supprimer"><Trash2 size={14} /></button>
+                    {canManageRisks && <button onClick={() => void reg.deleteScenario(s.id)} className="text-gray-400 hover:text-red-600" aria-label="Supprimer"><Trash2 size={14} /></button>}
                   </td>
                 </tr>
               ))}
@@ -70,7 +72,7 @@ export function RiskRegisterPage(): JSX.Element {
       )}
 
       {modal && <ScenarioFormModal catalog={reg.catalog} onClose={() => setModal(false)} onCreate={reg.createScenario} />}
-      {bowtie && <ScenarioBowtie scenario={bowtie} catalog={reg.catalog} onClose={() => setBowtie(null)} />}
+      {bowtie && <ScenarioBowtie scenario={bowtie} catalog={reg.catalog} readOnly={!canManageRisks} onClose={() => setBowtie(null)} />}
     </div>
   )
 }

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../hooks/useAuth'
+import { useToast } from '../../hooks/useToast'
+import { writeErrorMessage } from '../../lib/writeError'
 import type { Policy, PolicyStatus, PolicyProvenance, ScoreDimension } from '../../types/database.types'
 
 export interface NewPolicy {
@@ -10,15 +12,6 @@ export interface NewPolicy {
   provenance: PolicyProvenance
   content: string | null
   file_path: string | null
-}
-
-// Horodatage posé selon l'état atteint (péremption/approbation/publication/retrait).
-function stampFor(status: PolicyStatus): Partial<Policy> {
-  const now = new Date().toISOString()
-  if (status === 'approved') return { approved_at: now }
-  if (status === 'published') return { published_at: now }
-  if (status === 'retired') return { retired_at: now }
-  return {}
 }
 
 export function usePolicyRegister(): {
@@ -31,6 +24,7 @@ export function usePolicyRegister(): {
   refresh: () => void
 } {
   const { profile } = useAuth()
+  const toast = useToast()
   const orgId = profile?.organization_id
   const [policies, setPolicies] = useState<Policy[]>([])
   const [loading, setLoading] = useState(true)
@@ -73,16 +67,25 @@ export function usePolicyRegister(): {
   }, [orgId, profile?.id, refresh])
 
   const setStatus = useCallback(async (id: string, status: PolicyStatus): Promise<void> => {
-    const { error: err } = await supabase.from('policies').update({ status, ...stampFor(status) } as never).eq('id', id)
-    if (err) { console.error('[setStatus]', err.message); return }
+    // Dates et scellement de la version : posés par la base selon le statut.
+    const { data, error: err } = await supabase.from('policies').update({ status } as never).eq('id', id).select('id')
+    if (err || !data?.length) {
+      console.error('[setStatus]', err?.message ?? 'aucune ligne modifiée')
+      toast.error(writeErrorMessage(err))
+      return
+    }
     refresh()
-  }, [refresh])
+  }, [refresh, toast])
 
   const deletePolicy = useCallback(async (id: string): Promise<void> => {
-    const { error: err } = await supabase.from('policies').delete().eq('id', id)
-    if (err) { console.error('[deletePolicy]', err.message); return }
+    const { data, error: err } = await supabase.from('policies').delete().eq('id', id).select('id')
+    if (err || !data?.length) {
+      console.error('[deletePolicy]', err?.message ?? 'aucune ligne supprimée')
+      toast.error(writeErrorMessage(err))
+      return
+    }
     refresh()
-  }, [refresh])
+  }, [refresh, toast])
 
   return { policies, loading, error, createPolicy, setStatus, deletePolicy, refresh }
 }

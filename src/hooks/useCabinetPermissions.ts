@@ -25,6 +25,9 @@ export interface CabinetPermissions {
   canEditOrganization: boolean
   canManageRoles: boolean
   canViewAuditTrail: boolean
+  canManageRisks: boolean
+  canManagePolicies: boolean
+  canApprovePolicies: boolean
   canManageWorkflow: boolean
   loading: boolean
 }
@@ -40,6 +43,9 @@ const DEFAULT_PERMS: Omit<CabinetPermissions, 'loading'> = {
   canEditOrganization: false,
   canManageRoles: false,
   canViewAuditTrail: false,
+  canManageRisks: false,
+  canManagePolicies: false,
+  canApprovePolicies: false,
   canManageWorkflow: false,
 }
 
@@ -54,6 +60,9 @@ const ALL_TRUE: Omit<CabinetPermissions, 'loading'> = {
   canEditOrganization: true,
   canManageRoles: true,
   canViewAuditTrail: true,
+  canManageRisks: true,
+  canManagePolicies: true,
+  canApprovePolicies: true,
   canManageWorkflow: true,
 }
 
@@ -108,6 +117,9 @@ export function useCabinetPermissions(): CabinetPermissions {
           if (p.can_edit_organization) acc.canEditOrganization = true
           if (p.can_manage_roles) acc.canManageRoles = true
           if (p.can_view_audit_trail) acc.canViewAuditTrail = true
+          if (p.can_manage_risks) acc.canManageRisks = true
+          if (p.can_manage_policies) acc.canManagePolicies = true
+          if (p.can_approve_policies) acc.canApprovePolicies = true
           if (p.can_manage_workflow) acc.canManageWorkflow = true
         }
 
