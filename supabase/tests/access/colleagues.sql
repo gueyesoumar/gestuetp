@@ -30,7 +30,7 @@ begin
   if m.id is null then raise exception 'Aucune mission avec trois évaluations'; end if;
   insert into ids values ('mission', m.id), ('cabinet', m.cabinet_id);
 
-  foreach v_who in array array['auditeur', 'chef', 'affectation', 'risques', 'redacteur', 'approbation', 'approbateur'] loop
+  foreach v_who in array array['auditeur', 'chef', 'affectation', 'risques', 'redacteur', 'approbation', 'organisation', 'approbateur'] loop
     v_auth := gen_random_uuid(); v_user := gen_random_uuid();
     insert into auth.users (id, email, aud, role) values (v_auth, v_auth || '@collegue.test', 'authenticated', 'authenticated');
     insert into public.users (id, auth_id, organization_id, email, first_name, last_name, role)
@@ -66,10 +66,11 @@ begin
   insert into public.org_quota_limits (organization_id, quota_key, limit_value) values (m.cabinet_id, 'test_acces', 1);
 
   -- Risques et politiques : une permission par compte ; deux approbateurs dans le cabinet.
-  foreach v_who in array array['risques', 'redacteur', 'approbation'] loop
+  foreach v_who in array array['risques', 'redacteur', 'approbation', 'organisation'] loop
     insert into public.platform_roles (organization_id, name, permissions)
       values (m.cabinet_id, 'Test ' || gen_random_uuid(), jsonb_build_object(
-        case v_who when 'risques' then 'can_manage_risks' when 'redacteur' then 'can_manage_policies' else 'can_approve_policies' end, true))
+        case v_who when 'risques' then 'can_manage_risks' when 'redacteur' then 'can_manage_policies'
+          when 'organisation' then 'can_edit_organization' else 'can_approve_policies' end, true))
       returning id into v_role;
     insert into public.user_platform_roles (user_id, platform_role_id) values (pg_temp.id(v_who), v_role);
   end loop;
@@ -88,13 +89,26 @@ begin
   insert into public.organization_capabilities (org_id, capability, status)
     select o, c, 'active' from unnest(array[m.cabinet_id, v_org]) o, unnest(enum_range(null::public.org_capability)) c on conflict do nothing;
 
-  foreach v_who in array array['risque', 'risque_revu', 'risque_accepte'] loop
+  foreach v_who in array array['risque', 'risque_revu', 'risque_accepte', 'risque_directive'] loop
     insert into public.risk_scenarios (organization_id, title, inherent_likelihood, inherent_impact)
       values (m.cabinet_id, 'Test ' || v_who, 2, 2) returning id into v_id;
     insert into ids values (v_who, v_id);
   end loop;
   insert into public.risk_reviews (organization_id, risk_scenario_id, decision) values (m.cabinet_id, pg_temp.id('risque_revu'), 'maintain');
   insert into public.risk_acceptances (organization_id, risk_scenario_id, residual_level) values (m.cabinet_id, pg_temp.id('risque_accepte'), 10);
+
+  -- Directives du régulateur : une en attente, une vérifiée ; et une action interne.
+  foreach v_who in array array['directive', 'directive_verifiee', 'action'] loop
+    insert into public.risk_treatment_actions (organization_id, risk_scenario_id, description, due_date, origin, verification_status)
+      values (m.cabinet_id, pg_temp.id('risque_directive'), 'Test', current_date,
+        case v_who when 'action' then 'internal' else 'supervisor_directive' end,
+        case v_who when 'directive_verifiee' then 'verified' else 'pending' end) returning id into v_id;
+    insert into ids values (v_who, v_id);
+  end loop;
+  insert into public.audit_campaigns (organization_id, framework_id, name, period_label, period_start, period_end, status)
+    values (m.cabinet_id, m.framework_id, 'Test', 'Test', current_date, current_date, 'active') returning id into v_id;
+  insert into ids values ('campagne', v_id);
+  insert into public.tenant_configs (organization_id, display_name) values (m.cabinet_id, 'Test') on conflict do nothing;
 
   foreach v_who in array array['pol_brouillon', 'pol_approbateur', 'pol_approuvee', 'pol_seul'] loop
     v_user := pg_temp.id(case v_who when 'pol_approbateur' then 'approbation' when 'pol_seul' then 'seul' else 'redacteur' end);
@@ -157,6 +171,32 @@ insert into essais (qui, quoi, attendu, sql) values
   ('risques', 'ajouter une cause', 'permis', $q$insert into public.risk_scenario_nodes (organization_id, risk_scenario_id, node_type, label) values (pg_temp.id('cabinet'), pg_temp.id('risque'), 'cause', 'x')$q$),
   ('risques', 'ajouter puis avancer une action', 'permis', $q$insert into public.risk_treatment_actions (organization_id, risk_scenario_id, description) values (pg_temp.id('cabinet'), pg_temp.id('risque'), 'x'); update public.risk_treatment_actions set status = 'done' where risk_scenario_id = pg_temp.id('risque')$q$),
   ('risques', 'lier une politique à un risque', 'permis', $q$insert into public.policy_risk_links (organization_id, policy_id, risk_scenario_id, kind) values (pg_temp.id('cabinet'), pg_temp.id('pol_brouillon'), pg_temp.id('risque'), 'preventive')$q$),
+  -- Directives du régulateur : exécutées, jamais réécrites
+  ('risques', 'avancer une directive', 'permis', $q$update public.risk_treatment_actions set status = 'in_progress', owner_user_id = pg_temp.id('risques') where id = pg_temp.id('directive')$q$),
+  ('risques', 'réécrire une directive', 'refus', $q$update public.risk_treatment_actions set description = 'y' where id = pg_temp.id('directive')$q$),
+  ('risques', 'repousser l''échéance d''une directive', 'refus', $q$update public.risk_treatment_actions set due_date = current_date + 90 where id = pg_temp.id('directive')$q$),
+  ('risques', 'rattacher une directive à un autre risque', 'refus', $q$update public.risk_treatment_actions set risk_scenario_id = pg_temp.id('risque') where id = pg_temp.id('directive')$q$),
+  ('risques', 'annuler une directive', 'refus', $q$update public.risk_treatment_actions set status = 'cancelled' where id = pg_temp.id('directive')$q$),
+  ('risques', 'vérifier soi-même une directive', 'refus', $q$update public.risk_treatment_actions set verification_status = 'verified' where id = pg_temp.id('directive')$q$),
+  ('risques', 'transformer une directive en action interne', 'refus', $q$update public.risk_treatment_actions set origin = 'internal' where id = pg_temp.id('directive')$q$),
+  ('risques', 'rouvrir une directive vérifiée', 'refus', $q$update public.risk_treatment_actions set status = 'in_progress' where id = pg_temp.id('directive_verifiee')$q$),
+  ('risques', 'supprimer une directive', 'refus', $q$delete from public.risk_treatment_actions where id = pg_temp.id('directive')$q$),
+  ('risques', 'supprimer un risque portant une directive', 'refus', $q$delete from public.risk_scenarios where id = pg_temp.id('risque_directive')$q$),
+  ('risques', 'créer une fausse directive', 'refus', $q$insert into public.risk_treatment_actions (organization_id, risk_scenario_id, description, origin) values (pg_temp.id('cabinet'), pg_temp.id('risque'), 'x', 'supervisor_directive')$q$),
+  ('risques', 'réécrire une action interne', 'permis', $q$update public.risk_treatment_actions set description = 'y', due_date = current_date + 9 where id = pg_temp.id('action')$q$),
+  ('risques', 'supprimer une action interne', 'permis', $q$delete from public.risk_treatment_actions where id = pg_temp.id('action')$q$),
+  -- Campagnes et configuration de l'organisation
+  ('auditeur', 'lire une campagne', 'permis', $q$select 1 from public.audit_campaigns where id = pg_temp.id('campagne')$q$),
+  ('auditeur', 'clore une campagne', 'refus', $q$update public.audit_campaigns set status = 'completed' where id = pg_temp.id('campagne')$q$),
+  ('auditeur', 'supprimer une campagne', 'refus', $q$delete from public.audit_campaigns where id = pg_temp.id('campagne')$q$),
+  ('auditeur', 'changer la marque du cabinet', 'refus', $q$update public.tenant_configs set display_name = 'y' where organization_id = pg_temp.id('cabinet')$q$),
+  ('auditeur', 'modifier la fiche du cabinet', 'refus', $q$update public.organizations set city = 'y' where id = pg_temp.id('cabinet')$q$),
+  ('organisation', 'modifier la fiche du cabinet', 'permis', $q$update public.organizations set name = 'y', slug = 'test-' || gen_random_uuid(), website = null, phone = 'y', address = 'y', city = 'y', country = 'y', registration_number = 'y', sector = null, description = 'y' where id = pg_temp.id('cabinet')$q$),
+  ('organisation', 'changer d''offre', 'refus', $q$update public.organizations set plan_id = case when plan_id is null then gen_random_uuid() end where id = pg_temp.id('cabinet')$q$),
+  ('organisation', 's''accorder une remise', 'refus', $q$update public.organizations set discount_pct = 90 where id = pg_temp.id('cabinet')$q$),
+  ('organisation', 'changer le réglage IA', 'refus', $q$update public.organizations set ai_analysis_enabled = not ai_analysis_enabled where id = pg_temp.id('cabinet')$q$),
+  ('serveur', 'clore une campagne', 'permis', $q$update public.audit_campaigns set status = 'completed' where id = pg_temp.id('campagne')$q$),
+  ('serveur', 'changer l''offre', 'permis', $q$update public.organizations set discount_pct = 5 where id = pg_temp.id('cabinet')$q$),
   -- Politiques : rédiger et approuver sont deux permissions
   ('auditeur', 'lire une politique', 'permis', $q$select 1 from public.policies where id = pg_temp.id('pol_brouillon')$q$),
   ('auditeur', 'attester sa lecture', 'permis', $q$insert into public.policy_acknowledgements (organization_id, policy_id, policy_version_id, user_id) values (pg_temp.id('cabinet'), pg_temp.id('pol_approuvee'), pg_temp.id('pol_approuvee_v'), pg_temp.id('auditeur'))$q$),

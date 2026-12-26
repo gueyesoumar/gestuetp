@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../hooks/useAuth'
+import { useToast } from '../../hooks/useToast'
+import { writeErrorMessage } from '../../lib/writeError'
 import type { RiskTreatmentAction, RiskActionStatus } from '../../types/database.types'
 
 export interface NewRiskAction {
@@ -14,6 +16,7 @@ export interface NewRiskAction {
 // ---- Actions de traitement d'UN scénario (liste + CRUD) ----
 export function useRiskTreatmentActions(scenarioId: string | null) {
   const { profile } = useAuth()
+  const toast = useToast()
   const orgId = profile?.organization_id ?? null
   const [actions, setActions] = useState<RiskTreatmentAction[]>([])
   const [loading, setLoading] = useState(true)
@@ -52,22 +55,22 @@ export function useRiskTreatmentActions(scenarioId: string | null) {
       due_date: a.due_date ?? null,
       created_by: profile?.id ?? null,
     } as never)
-    if (e) { console.error('[createAction]', e.message); return false }
+    if (e) { console.error('[createAction]', e.message); toast.error(writeErrorMessage(e)); return false }
     refresh()
     return true
-  }, [orgId, scenarioId, profile?.id, refresh])
+  }, [orgId, scenarioId, profile?.id, refresh, toast])
 
   const setStatus = useCallback(async (id: string, status: RiskActionStatus): Promise<void> => {
     const { error: e } = await supabase.from('risk_treatment_actions').update({ status } as never).eq('id', id)
-    if (e) { console.error('[setStatus]', e.message); return }
+    if (e) { console.error('[setStatus]', e.message); toast.error(writeErrorMessage(e)); return }
     refresh()
-  }, [refresh])
+  }, [refresh, toast])
 
   const deleteAction = useCallback(async (id: string): Promise<void> => {
     const { error: e } = await supabase.from('risk_treatment_actions').delete().eq('id', id)
-    if (e) { console.error('[deleteAction]', e.message); return }
+    if (e) { console.error('[deleteAction]', e.message); toast.error(writeErrorMessage(e)); return }
     refresh()
-  }, [refresh])
+  }, [refresh, toast])
 
   return { actions, loading, error, createAction, setStatus, deleteAction, refresh }
 }
